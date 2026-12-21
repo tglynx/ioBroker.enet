@@ -15,7 +15,6 @@ let Connection_Port = 80;
 let eNetType = 'Server';
 const crypto = require('crypto');
 let SessionID = '';
-let CounterID = '';
 //var IBN = "";
 const ncd = 1;
 let Zaehler = 1;
@@ -100,20 +99,12 @@ function startAdapter(options) {
             }
         },
         unload: function (callback) {
-            try {
-                eNetType = adapter.config.devicetype;
-                if (eNetType == 'Gateway') {
-                    clearInterval(pollTimerStates);
-                    pollTimerStates = null;
-                } else if (eNetType == 'Server') {
-                    clearInterval(pollTimerStates);
-                    pollTimerStates = null;
-                    eNetServer_Logout();
-                }
-                adapter.setState('info.connection', false, true);
-                callback();
-                // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            } catch (e) {
+            clearInterval(pollTimerStates);
+            pollTimerStates = null;
+            adapter.setState('info.connection', false, true);
+            if (adapter.config.devicetype === 'Server') {
+                eNetServer_Logout(callback);
+            } else {
                 callback();
             }
         },
@@ -597,14 +588,12 @@ function eNetServer_getifUIDfromofUID(pfad, oftUID) {
             SessionID = state.val;
             adapter.getState('info.CounterID', function (_err, state) {
                 if (state) {
-                    CounterID = state.val;
                     options.headers = {
                         'Content-Type': 'application/json; charset=utf-8',
                         Cookie: `uEhaA=true; pbAudioFalg=ON; VideoFormatAVN=ActiveX; INSTASESSIONID=${
                             SessionID
                         }; downloadFinished=true; rememberMe=true`,
                     };
-                    //Zaehler = CounterID
                     Zaehler++;
                     adapter.setState('info.CounterID', Zaehler.toString(), true);
                     const body_int = reqstring.replace('$$id$$', Zaehler.toString());
@@ -676,14 +665,12 @@ function eNetServer_getNameAndValueTypeIDsFromDeviceFunctionType(pfad, typeID) {
             SessionID = state.val;
             adapter.getState('info.CounterID', function (_err, state) {
                 if (state) {
-                    CounterID = state.val;
                     options.headers = {
                         'Content-Type': 'application/json; charset=utf-8',
                         Cookie: `uEhaA=true; pbAudioFalg=ON; VideoFormatAVN=ActiveX; INSTASESSIONID=${
                             SessionID
                         }; downloadFinished=true; rememberMe=true`,
                     };
-                    //Zaehler = CounterID
                     Zaehler++;
                     adapter.setState('info.CounterID', Zaehler.toString(), true);
                     const body_int = reqstring.replace('$$id$$', Zaehler.toString());
@@ -1732,74 +1719,58 @@ function eNetServer_executeAction(uid) {
     });
 }
 
-function eNetServer_Logout() {
-    adapter.log.debug('eNet Server Logout Start');
-
-    const options = {
-        host: adapter.config.ip,
-        port: Connection_Port,
-        rejectUnauthorized: false,
-        path: '/jsonrpc/visualization',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-    };
-    const reqstr = [];
-    //reqstr.push('{"jsonrpc":"2.0", "method":"setClientRole", "params":{"clientRole":"CR_VISU"}, "id":"$$id$$"}')
-    //reqstr.push('{"jsonrpc":"2.0", "method":"registerEventConfigurationParameterChanged", "params":{"configurationUID":"90f37543-7ba6-4eb2-8481-5a58e2f255e4", "parameterID":"P_CFG_PRJ_SAVING"}, "id":"$$id$$"}')
-    //reqstr.push('{"jsonrpc":"2.0", "method":"setValueToConfigurationParameter", "params":{"configurationUID":"90f37543-7ba6-4eb2-8481-5a58e2f255e4", "parameterID":"P_CFG_PRJ_SAVING", "value":true}, "id":"$$id$$"}')
-    reqstr.push('{"jsonrpc":"2.0", "userLogout", "params":null, "id":"$$id$$"}');
-    //reqstr.push('{"jsonrpc":"2.0", "method":"unregisterEventConfigurationParameterChanged", "params":{"configurationUID":"90f37543-7ba6-4eb2-8481-5a58e2f255e4", "parameterID":"P_CFG_PRJ_SAVING"}, "id":"$$id$$"}')
-    let durchlauf = 0;
-    Zaehler = 0;
-    let body_out = '';
-    adapter.getState('info.SessionID', function (_err, state) {
-        if (state) {
-            SessionID = state.val;
-            adapter.getState('info.CounterID', function (_err, state) {
-                if (state) {
-                    CounterID = state.val;
-                    options.headers = {
-                        'Content-Type': 'application/json; charset=utf-8',
-                        Cookie: `uEhaA=true; pbAudioFalg=ON; VideoFormatAVN=ActiveX; INSTASESSIONID=${
-                            SessionID
-                        }; downloadFinished=true; rememberMe=true`,
-                    };
-                    Zaehler = Number(CounterID);
-                    Zaehler++;
-                    adapter.setState('info.CounterID', Zaehler.toString(), true);
-                    const body_in = reqstr[durchlauf].replace('$$id$$', Zaehler.toString());
-                    const req = HTTPRequest().request(options, async function (res) {
-                        res.setEncoding('utf8');
-                        res.on('data', function (data) {
-                            body_out += data;
-                            if (typeof body_out !== 'undefined') {
-                                // traverse(JSON.parse(body));
-                            }
-                        });
-                        res.on('end', function () {
-                            if (typeof body_out !== 'undefined') {
-                                durchlauf++;
-                                if (durchlauf < reqstr.length) {
-                                    eNetServer_Logout();
-                                }
-                            }
-                        });
-                        req.on('error', function (e) {
-                            adapter.log.error(`eNet Server Logout Error: ${e.messsage}`);
-                            adapter.setState('info.connection', false, true);
-                        });
-                        await adapter.setStateAsync('info.connection', false, true);
-                        await adapter.setStateAsync('info.SessionID', '', true);
-                        await adapter.setStateAsync('info.CounterID', '0', true);
-                        //adapter.setState('info.requestEvents', false, true);
-                    });
-                    adapter.log.debug(`eNet Server Logout Request Body IN: ${body_in}`);
-                    adapter.log.info('eNet Server Logout, Tschuess ....');
-                    req.write(body_in);
-                    req.end();
-                }
-            });
+function eNetServer_Logout(done) {
+    const host = adapter.config.ip?.trim();
+    if (!host) {
+        return done();
+    }
+    adapter.getState('info.SessionID', (sessionError, session) => {
+        if (sessionError || typeof session?.val !== 'string' || !session.val.trim()) {
+            return done();
         }
+        adapter.getState('info.CounterID', (counterError, counter) => {
+            const id = Number(counter?.val) + 1;
+            if (counterError || !Number.isSafeInteger(id) || id < 1) {
+                return done();
+            }
+            const options = {
+                host,
+                port: Connection_Port,
+                rejectUnauthorized: false,
+                path: '/jsonrpc/visualization',
+                method: 'POST',
+                signal: AbortSignal.timeout(1000),
+                headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    Cookie: `uEhaA=true; pbAudioFalg=ON; VideoFormatAVN=ActiveX; INSTASESSIONID=${session.val}; downloadFinished=true; rememberMe=true`,
+                },
+            };
+            let finished = false;
+            const finish = error => {
+                if (finished) {
+                    return;
+                }
+                finished = true;
+                if (error) {
+                    adapter.log.error(`eNet Server Logout Error: ${error.message}`);
+                }
+                adapter.setState('info.SessionID', '', true);
+                adapter.setState('info.CounterID', '0', true);
+                done();
+            };
+            try {
+                const req = HTTPRequest().request(options, res => {
+                    res.once('error', finish);
+                    res.once('end', () => finish(null));
+                    res.resume();
+                });
+                req.once('error', finish);
+                req.write(JSON.stringify({ jsonrpc: '2.0', method: 'userLogout', params: null, id: String(id) }));
+                req.end();
+            } catch (error) {
+                finish(error);
+            }
+        });
     });
 }
 
@@ -1827,96 +1798,65 @@ function deleteGatewayStates(states, callback) {
     }
 }
 
-function getGatewayStates() {
-    // Channel subscription -> write state to ioBroker if channel changes
-    adapter.log.debug('getGatewayStates: Starting to retrieve the current states from eNet gateway');
-
-    adapter.getState('eNet.subscribeable_channels', function (_err, state) {
-        if (state) {
-            const eNetChannelList = JSON.parse(state.val);
-            adapter.log.debug(`getGatewayStates: Array of subscribeable Channels: ${eNetChannelList.toString()}`);
-
-            const Gateway = eNet.gateway({ host: adapter.config.ip });
-            Gateway.connect();
-            Gateway.signIn(eNetChannelList, function (err, res) {
-                if (err) {
-                    adapter.log.error(`getGatewayStates: Error on signing in channels for subscription: ${err}`);
-                    adapter.setState('info.connection', false, true);
-                }
-                if (res) {
-                    adapter.log.debug.log(`getGatewayStates: Sucess in singing in to channels: ${JSON.stringify(res)}`);
-                    adapter.setState('info.connection', true, true);
-                }
-            });
-
-            for (let y = 0; y < eNetChannelList.length; y++) {
-                Gateway.on(eNetChannelList[Number(y)], function (err, msg) {
-                    if (!err && msg) {
-                        const ResponseString = JSON.stringify(msg);
-                        const ParsedJSON = JSON.parse(ResponseString);
-                        if (ParsedJSON) {
-                            const eNetChannel = ParsedJSON.NUMBER;
-                            adapter.getState(`channel${eNetChannel.toString()}.STATE`, function (_err, state) {
-                                if (state) {
-                                    let eNetValue = ParsedJSON.STATE;
-                                    adapter.log.debug(
-                                        `getGatewayStates: (channel${eNetChannel.toString()}.STATE) Channel: ${eNetChannel.toString()}, Value: ${eNetValue.toString()}, State: ${
-                                            ParsedJSON.STATE
-                                        }, Setpoint: ${ParsedJSON.SETPOINT}, Data for channel: ${JSON.stringify(msg)}`,
-                                    );
-                                    const ActualValue = state.val;
-                                    if (eNetValue == 'OFF' || eNetValue == -1) {
-                                        eNetValue = false;
-                                    } else {
-                                        eNetValue = true;
-                                    }
-                                    if (ActualValue != eNetValue) {
-                                        adapter.log.debug(
-                                            `getGatewayStates: Setting state for channel: ${eNetChannel.toString()} to ioBroker objects DB Old Value: ${
-                                                ActualValue
-                                            } new Value: ${eNetValue}`,
-                                        );
-                                        adapter.setState(`channel${eNetChannel.toString()}.STATE`, eNetValue, true);
-                                    }
-                                }
-                            });
-
-                            adapter.getState(`channel${eNetChannel.toString()}.LEVEL`, function (_err, state) {
-                                if (state) {
-                                    let eNetValue = ParsedJSON.VALUE;
-                                    adapter.log.debug(
-                                        `getGatewayStates: (channel${eNetChannel.toString()}.LEVEL) Channel: ${eNetChannel.toString()}, Value: ${eNetValue.toString()}, State: ${
-                                            ParsedJSON.STATE
-                                        }, Setpoint: ${ParsedJSON.SETPOINT}, Data for channel: ${JSON.stringify(msg)}`,
-                                    );
-                                    const ActualValue = state.val;
-                                    if (eNetValue == -1) {
-                                        eNetValue = 0;
-                                    }
-                                    if (ActualValue != eNetValue) {
-                                        adapter.log.debug(
-                                            `getGatewayStates: Setting state for channel: ${eNetChannel.toString()} to ioBroker objects DB Old Value: ${
-                                                ActualValue
-                                            } new Value: ${eNetValue}`,
-                                        );
-                                        adapter.setState(
-                                            `channel${eNetChannel.toString()}.LEVEL`,
-                                            eNetValue.toString(),
-                                            true,
-                                        );
-                                    }
-                                }
-                            });
-                        } else {
-                            adapter.log.error(`getGatewayStates: Parse JSON Error: ${err}`);
-                        }
-                    } else {
-                        adapter.log.error(`getGatewayStates: Gateway.on Error: ${err}`);
-                    }
-                    Gateway.disconnect();
-                });
+function updateGatewayChannel(channel, message) {
+    // A channel exposes either STATE or LEVEL. A fresh object can still have no state value.
+    const update = (property, value) => {
+        const id = `channel${channel}.${property}`;
+        adapter.getObject(id, (err, obj) => {
+            if (!err && obj?.type === 'state') {
+                adapter.setStateChanged(id, value, true);
             }
+        });
+    };
+    if (message.STATE === 'ON' || message.STATE === 'OFF') {
+        update('STATE', message.STATE === 'ON');
+    }
+    const raw = message.VALUE;
+    if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()))) {
+        return;
+    }
+    const level = Number(raw);
+    if (level >= 0 && level <= 100) {
+        update('LEVEL', level);
+    }
+}
+
+function getGatewayStates() {
+    adapter.getState('eNet.subscribeable_channels', (err, state) => {
+        if (err || !state?.val) {
+            return;
         }
+        let channels;
+        try {
+            channels = JSON.parse(state.val);
+        } catch {
+            adapter.log.error('Invalid gateway channel list');
+            return;
+        }
+        if (!Array.isArray(channels) || !channels.length) {
+            return;
+        }
+        const gateway = eNet.gateway({ host: adapter.config.ip });
+        gateway.connect();
+        for (const channel of channels) {
+            gateway.on(String(channel), (error, message) => {
+                if (error || !message) {
+                    adapter.log.error(`getGatewayStates: Gateway.on Error: ${error}`);
+                } else {
+                    updateGatewayChannel(channel, message);
+                }
+                gateway.disconnect();
+            });
+        }
+        gateway.signIn(channels, (error, response) => {
+            if (error || !response) {
+                adapter.log.error(`getGatewayStates: Channel subscription failed: ${error}`);
+                adapter.setState('info.connection', false, true);
+                return;
+            }
+            adapter.log.debug(`getGatewayStates: Subscribed to channels: ${JSON.stringify(response)}`);
+            adapter.setState('info.connection', true, true);
+        });
     });
 }
 
@@ -1947,6 +1887,7 @@ function getGatewayDevices(_ip) {
         //const DeviceList = {};
         gw.getProjectList(function (err, res) {
             if (err) {
+                adapter.setState('info.connection', false, true);
                 adapter.log.error(`getGatewayDevices: Error getting eNet Gateway devices: ${err}`);
             } else {
                 adapter.log.debug(
@@ -2136,7 +2077,6 @@ function setupGatewayDevices(gw, res) {
                     }
                     adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, ParsedJSON.ITEMS[x].NUMBER, true);
                     adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME, true);
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.STATE`, false, true);
                     adapter.log.debug(
                         `setupGatewayDevices: Added Device ID: ${ParsedJSON.ITEMS[x].NUMBER}, Name: ${
                             ParsedJSON.ITEMS[x].NAME
@@ -2199,7 +2139,6 @@ function setupGatewayDevices(gw, res) {
                     }
                     adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, ParsedJSON.ITEMS[x].NUMBER, true);
                     adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME, true);
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, 0, true); //wg Issue #86
                     adapter.log.debug(
                         `setupGatewayDevices: Added Device ID: ${ParsedJSON.ITEMS[x].NUMBER}, Name: ${
                             ParsedJSON.ITEMS[x].NAME
@@ -2262,7 +2201,6 @@ function setupGatewayDevices(gw, res) {
                     }
                     adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, ParsedJSON.ITEMS[x].NUMBER, true);
                     adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME, true);
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, 0, true); //wg Issue #86
                     adapter.log.debug(
                         `setupGatewayDevices: Added Device ID: ${ParsedJSON.ITEMS[x].NUMBER}, Name: ${
                             ParsedJSON.ITEMS[x].NAME
@@ -2364,8 +2302,6 @@ function setupGatewayDevices(gw, res) {
         });
 
         adapter.setState('eNet.subscribeable_channels', JSON.stringify(channelArray), true);
-
-        main();
     }
 }
 

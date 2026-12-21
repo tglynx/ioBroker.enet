@@ -20,6 +20,7 @@ Control Jung/Gira eNet smarthome devices using the Jung/Gira eNet Mobile Gate Wi
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (tglynx) Avoid duplicate gateway polling, preserve valid readings and handle server logout safely.
 * (tglynx) Update test tooling and add offline tests for Mobile Gate and Smart Home Server on Node.js 22, 24 and 26.
 
 ### 2.0.10 (2025-06-29)
