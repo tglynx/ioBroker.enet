@@ -31,6 +31,16 @@ The existing `channelN.STATE` and `channelN.LEVEL` IDs are preserved. Each monit
 
 Times are Unix milliseconds. Unknown or missing feedback preserves the last valid value and confirmation time. A quiet push channel can stay confirmed indefinitely. Check the timestamps if your automation requires recent feedback.
 
+### Sending Mobile Gate commands
+
+With **Read only** disabled, write a boolean to a switch's `STATE` or a number from 0 to 100 to a dimmer's or blind's `LEVEL`. The adapter uses the actuator type from the gateway project and ignores writes to unknown actuators. Push sends commands over the subscribed connection for accepted channels. Polling uses a separate command connection and releases it after 500 ms of inactivity.
+
+Only one command at a time waits for a gateway reply. If more requests arrive for the same channel, the latest waiting target replaces earlier waiting targets. Dimmer targets for the same channel are spaced at least 150 ms apart. This is intended for absolute values, not pulse sequences.
+
+A command response may contain the previous value. Only a separate device report confirms a reading. Without feedback, the requested state can remain unacknowledged. Check `ack`, `quality` and `lastConfirmed` before using a value as device feedback.
+
+After a disconnect or a three-second command timeout the adapter discards pending commands. It does not replay them on reconnect. Queued targets expire after three seconds. A timeout does not establish whether the actuator executed the command. Check the actual state before repeating an action.
+
 ## Changelog
 
 <!--
@@ -38,6 +48,7 @@ Times are Unix milliseconds. Unknown or missing feedback preserves the last vali
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (tglynx) Reuse Mobile Gate connections for commands, combine rapid dimmer requests and handle missing replies.
 * (tglynx) Add optional Mobile Gate push updates, read-only mode and per-channel feedback diagnostics.
 * (tglynx) Add a Mobile Gate subscription client and loopback tests.
 * (tglynx) Avoid duplicate gateway polling, preserve valid readings and handle server logout safely.

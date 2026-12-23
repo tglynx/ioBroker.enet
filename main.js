@@ -63,15 +63,7 @@ function startAdapter(options) {
                 if (gatewayMonitor?.stopped || !state || state.ack) {
                     return;
                 }
-                const relative = id.split('.').slice(2).join('.');
-                if (adapter.config.gatewayReadOnly === true) {
-                    gatewayMonitor?.restoreReading(relative);
-                    return;
-                }
-                const channel = /^channel([0-9]+)\.(?:STATE|LEVEL)$/.exec(relative);
-                if (channel) {
-                    setGatewayChannel(adapter.config.ip, id, channel[1], state.val);
-                }
+                gatewayMonitor?.command(id.split('.').slice(2).join('.'), state.val);
             } else if (eNetType == 'Server') {
                 if (id.indexOf('.action') > -1) {
                     if (state && !state.ack) {
@@ -121,7 +113,7 @@ function startAdapter(options) {
             Connection_Port = adapter.config.connection_port;
             eNetType = adapter.config.devicetype;
             if (eNetType == 'Gateway') {
-                gatewayMonitor = new GatewayMonitor(adapter);
+                gatewayMonitor = new GatewayMonitor(adapter, eNet.gateway);
                 adapter.log.info(
                     `Running eNet Adapter Version ${adapter.version} (${VIntern}), Configured eNet Gateway: ${adapter.config.ip}`,
                 );
@@ -2332,72 +2324,6 @@ async function setupGatewayDevices(ParsedJSON) {
         adapter.log.debug(`setupGatewayDevices: Channels for subscription: ${channelArray.toString()}`);
         adapter.setState('eNet.subscribeable_channels', JSON.stringify(channelArray), true);
     }
-}
-
-function setGatewayChannel(ip, id, channel, state) {
-    const gw = eNet.gateway({ host: ip });
-    gw.connect();
-
-    adapter.getObject(id, function (err, obj) {
-        if (!err && obj) {
-            switch (obj.common.role) {
-                case 'switch': // Actor/Switch/Light
-                    adapter.log.debug(
-                        `SetGatewayChannel: SWITCH: ID: ${id}, Object Type: ${obj.common.type} Object Role: ${
-                            obj.common.role
-                        }`,
-                    );
-                    gw.setValue(channel, state, false, function (err, res) {
-                        if (err) {
-                            adapter.log.error(
-                                `SetGatewayChannel: Error in setting SWITCH value: ID: ${id}, Object Type: ${
-                                    obj.common.type
-                                } Object Role: ${obj.common.role}, VALUE: ${state}, Error: ${JSON.stringify(err)}`,
-                            );
-                        } else {
-                            adapter.log.debug(`setGatewayChannel: Command successfull: \n${JSON.stringify(res)}`);
-                        }
-                    });
-                    break;
-                case 'level.dimmer': // Dimmer
-                    adapter.log.debug(
-                        `SetGatewayChannel: DIMMER: ID: ${id}, Object Type: ${obj.common.type} Object Role: ${
-                            obj.common.role
-                        }`,
-                    );
-                    gw.setValueDim(channel, state, false, function (err, res) {
-                        if (err) {
-                            adapter.log.error(
-                                `SetGatewayChannel: Error in setting DIMMER value: ID: ${id}, Object Type: ${
-                                    obj.common.type
-                                } Object Role: ${obj.common.role}, VALUE: ${state}`,
-                            );
-                        } else {
-                            adapter.log.debug(`setGatewayChannel: Command successfull: \n${JSON.stringify(res)}`);
-                        }
-                    });
-                    break;
-                case 'level.blind': // Jalousie
-                    adapter.log.debug(
-                        `SetGatewayChannel: SHUTTER: ID: ${id}, Object Type: ${obj.common.type} Object Role: ${
-                            obj.common.role
-                        }`,
-                    );
-                    gw.setValueBlind(channel, state, false, function (err, res) {
-                        if (err) {
-                            adapter.log.error(
-                                `SetGatewayChannel: Error in setting SHUTTER value: ID: ${id}, Object Type: ${
-                                    obj.common.type
-                                } Object Role: ${obj.common.role}, VALUE: ${state}`,
-                            );
-                        } else {
-                            adapter.log.debug(`setGatewayChannel: Command successfull: \n${JSON.stringify(res)}`);
-                        }
-                    });
-                    break;
-            }
-        }
-    });
 }
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment

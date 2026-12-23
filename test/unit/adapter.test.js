@@ -65,11 +65,18 @@ function fixture(devicetype, config = {}, project = null, existing = {}, Monitor
         getVersion(callback) {
             callback(null, { PROTOCOL: '0.03' });
         },
-        setValue(channel, value) {
-            commands.push(['switch', channel, value]);
+        client: Object.assign(new EventEmitter(), { destroyed: false, destroy: () => channelUpdates.emit('close') }),
+        setValue(channel, value, long, callback) {
+            commands.push(['switch', channel, value, long]);
+            callback(null, { NUMBER: channel, STATE: 'ON' });
         },
-        setValueDim(channel, value) {
+        setValueDim(channel, value, callback) {
             commands.push(['dimmer', channel, value]);
+            callback(null, { NUMBER: channel, STATE: '53' });
+        },
+        setValueBlind(channel, value, callback) {
+            commands.push(['blind', channel, value]);
+            callback(null, { NUMBER: channel, STATE: '10' });
         },
     };
     class Adapter {
@@ -348,14 +355,39 @@ describe('Adapter lifecycle and connection modes', () => {
         assert.deepEqual(commands, []);
     });
 
-    it('routes unacknowledged writes to the original switch and dimmer channels', () => {
-        const { options, commands } = fixture('Gateway');
+    it('routes validated writes by project type and never acknowledges a command response as feedback', async () => {
+        const project = sampleProject();
+        project.ITEMS.push({ NUMBER: 20, TYPE: 'JALOUSIE', NAME: 'Shutter' });
+        const { options, commands, states } = fixture('Gateway', { ip: 'gateway.invalid' }, project);
+        await tick();
         options.stateChange('enet.0.channel17.STATE', { val: false, ack: false });
         options.stateChange('enet.0.channel16.LEVEL', { val: 0, ack: false });
-        assert.deepEqual(commands, [
-            ['switch', '17', false],
-            ['dimmer', '16', 0],
-        ]);
+        options.stateChange('enet.0.channel20.LEVEL', { val: 55, ack: false });
+        assert.deepEqual(commands, ['project', ['switch', 17, false, false], ['dimmer', 16, 0], ['blind', 20, 55]]);
+        for (const id of ['channel17.STATE', 'channel16.LEVEL', 'channel20.LEVEL', 'channel16.lastConfirmed']) {
+            assert.equal(states.has(id), false);
+        }
+        options.unload(() => {});
+    });
+
+    it('ignores unknown channels, wrong properties and invalid values', async () => {
+        const { options, commands } = fixture('Gateway', { ip: 'gateway.invalid' }, sampleProject());
+        await tick();
+        for (const val of [null, undefined, NaN, Infinity, -1, 101, true, '50']) {
+            options.stateChange('enet.0.channel16.LEVEL', { val, ack: false });
+        }
+        for (const name of [
+            'channel17.LEVEL',
+            'channel20.LEVEL',
+            'channel16.LEVEL.other',
+            'channel16.STATE',
+            'channel42.STATE',
+            'channel17.STATE',
+        ]) {
+            options.stateChange(`enet.0.${name}`, { val: 1, ack: false });
+        }
+        assert.deepEqual(commands, ['project']);
+        options.unload(() => {});
     });
 
     for (const ssl of [false, true]) {
