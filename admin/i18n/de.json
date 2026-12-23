@@ -13,5 +13,15 @@
     "sync_roomsandscenes": "Räume und Szenen vom eNet Gateway synchronisieren",
     "usernamelabel": "Benutzername",
     "ip_label": "Hostname oder IP -Adress für die Verbindung",
-    "port_label": "Portnummer für die Verbindung"
+    "port_label": "Portnummer für die Verbindung",
+    "gatewayMode": "Gateway-Aktualisierung",
+    "gatewayPolling": "Polling",
+    "gatewayPush": "Push",
+    "gatewayReadOnly": "Nur lesen",
+    "gatewayReadOnlyHelp": "Keine Gerätebefehle senden. Bei Schreibversuchen wird der letzte bestätigte Wert wiederhergestellt, sofern vorhanden.",
+    "gatewayAcknowledge": "Empfang bestätigen (experimentell)",
+    "gatewayAcknowledgeHelp": "Quittiert eingehende Push-Meldungen. Die Quittung steuert keine Geräte.",
+    "quality": "Qualität der Rückmeldung",
+    "lastUpdate": "Letzte Rückmeldung",
+    "lastConfirmed": "Letzte bestätigte Rückmeldung"
 }

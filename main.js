@@ -6,8 +6,9 @@
 const utils = require('@iobroker/adapter-core');
 let adapter;
 const eNet = require(`${__dirname}/lib/enet`);
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const Gateway = require(`${__dirname}/lib/gateway`);
+const GatewayMonitor = require('./lib/gateway-monitor');
+let gatewayMonitor;
+let activePoll;
 let pollTimerStates = null;
 let SyncRoomsAndScenes = false;
 let ConnectionType_SSL = false;
@@ -59,13 +60,17 @@ function startAdapter(options) {
         stateChange: function (id, state) {
             eNetType = adapter.config.devicetype;
             if (eNetType == 'Gateway') {
-                const eNetChannelArray = id.split('.');
-                const eNetChannelTemp = eNetChannelArray[2];
-                if (eNetChannelTemp.search(/channel/g) > -1) {
-                    const eNetChannel = eNetChannelTemp.replace('channel', '');
-                    if (state && !state.ack) {
-                        setGatewayChannel(adapter.config.ip, id, eNetChannel, state.val);
-                    }
+                if (gatewayMonitor?.stopped || !state || state.ack) {
+                    return;
+                }
+                const relative = id.split('.').slice(2).join('.');
+                if (adapter.config.gatewayReadOnly === true) {
+                    gatewayMonitor?.restoreReading(relative);
+                    return;
+                }
+                const channel = /^channel([0-9]+)\.(?:STATE|LEVEL)$/.exec(relative);
+                if (channel) {
+                    setGatewayChannel(adapter.config.ip, id, channel[1], state.val);
                 }
             } else if (eNetType == 'Server') {
                 if (id.indexOf('.action') > -1) {
@@ -99,6 +104,9 @@ function startAdapter(options) {
             }
         },
         unload: function (callback) {
+            gatewayMonitor?.stop();
+            activePoll?.client?.destroy();
+            activePoll = undefined;
             clearInterval(pollTimerStates);
             pollTimerStates = null;
             adapter.setState('info.connection', false, true);
@@ -113,6 +121,7 @@ function startAdapter(options) {
             Connection_Port = adapter.config.connection_port;
             eNetType = adapter.config.devicetype;
             if (eNetType == 'Gateway') {
+                gatewayMonitor = new GatewayMonitor(adapter);
                 adapter.log.info(
                     `Running eNet Adapter Version ${adapter.version} (${VIntern}), Configured eNet Gateway: ${adapter.config.ip}`,
                 );
@@ -145,7 +154,7 @@ function init() {
     if (adapter.config.ip) {
         eNetType = adapter.config.devicetype;
         if (eNetType == 'Gateway') {
-            getGatewayDevices(adapter.config.ip);
+            getGatewayDevices();
         } else if (eNetType == 'Server') {
             init_server(); // NUR EINMAL laufen!!!
             eNetServer_Login();
@@ -192,7 +201,7 @@ function main() {
     adapter.subscribeStates('*');
     if (parseInt(adapter.config.interval, 10)) {
         eNetType = adapter.config.devicetype;
-        if (eNetType == 'Gateway') {
+        if (eNetType == 'Gateway' && !gatewayMonitor.push && adapter.config.ip) {
             pollTimerStates = setInterval(getGatewayStates, parseInt(adapter.config.interval, 10));
         }
         if (eNetType == 'Server') {
@@ -1804,7 +1813,7 @@ function updateGatewayChannel(channel, message) {
         const id = `channel${channel}.${property}`;
         adapter.getObject(id, (err, obj) => {
             if (!err && obj?.type === 'state') {
-                adapter.setStateChanged(id, value, true);
+                gatewayMonitor.publishValue(id, value);
             }
         });
     };
@@ -1822,8 +1831,11 @@ function updateGatewayChannel(channel, message) {
 }
 
 function getGatewayStates() {
+    if (activePoll || gatewayMonitor.stopped || gatewayMonitor.push || gatewayMonitor.initializing) {
+        return;
+    }
     adapter.getState('eNet.subscribeable_channels', (err, state) => {
-        if (err || !state?.val) {
+        if (err || !state?.val || activePoll || gatewayMonitor.stopped) {
             return;
         }
         let channels;
@@ -1837,81 +1849,122 @@ function getGatewayStates() {
             return;
         }
         const gateway = eNet.gateway({ host: adapter.config.ip });
+        activePoll = gateway;
+        const received = new Set();
+        const finish = () => {
+            if (activePoll === gateway) {
+                activePoll = undefined;
+                if (!gatewayMonitor.stopped) {
+                    gatewayMonitor.stale(received);
+                }
+            }
+        };
+        gateway.client?.once('close', finish);
         gateway.connect();
         for (const channel of channels) {
             gateway.on(String(channel), (error, message) => {
+                if (gatewayMonitor.stopped || activePoll !== gateway) {
+                    return;
+                }
                 if (error || !message) {
                     adapter.log.error(`getGatewayStates: Gateway.on Error: ${error}`);
                 } else {
-                    updateGatewayChannel(channel, message);
+                    received.add(Number(channel));
+                    if (!gatewayMonitor.pollReading(channel, message)) {
+                        // Retain support for the saved channel list if discovery failed.
+                        updateGatewayChannel(channel, message);
+                    }
                 }
-                gateway.disconnect();
+                if (received.size === channels.length) {
+                    gateway.disconnect();
+                }
             });
         }
         gateway.signIn(channels, (error, response) => {
+            if (gatewayMonitor.stopped || activePoll !== gateway) {
+                return;
+            }
             if (error || !response) {
                 adapter.log.error(`getGatewayStates: Channel subscription failed: ${error}`);
                 adapter.setState('info.connection', false, true);
+                finish();
+                gateway.disconnect();
                 return;
             }
-            adapter.log.debug(`getGatewayStates: Subscribed to channels: ${JSON.stringify(response)}`);
             adapter.setState('info.connection', true, true);
         });
     });
 }
 
-function getGatewayDevices(_ip) {
+function getGatewayDevices() {
     if (adapter.config.ip) {
-        SyncRoomsAndScenes = adapter.config.sync_roomsandscenes;
-        if (SyncRoomsAndScenes) {
-            adapter.getStates(`${adapter.namespace}.rooms.*`, function (_err, states) {
-                const toDelete = [];
-                for (const id in states) {
-                    toDelete.push(id);
-                }
-                deleteGatewayStates(toDelete, function () {});
-            });
-
-            adapter.getStates(`${adapter.namespace}.scenes.*`, function (_err, states) {
-                const toDelete = [];
-                for (const id in states) {
-                    toDelete.push(id);
-                }
-                deleteGatewayStates(toDelete, function () {});
-            });
-        }
-
+        gatewayMonitor.initializing = true;
         const gw = eNet.gateway({ host: adapter.config.ip });
         gw.connect();
         adapter.log.debug('getGatewayDevices: Getting gateway devices...');
-        //const DeviceList = {};
         gw.getProjectList(function (err, res) {
-            if (err) {
-                adapter.setState('info.connection', false, true);
-                adapter.log.error(`getGatewayDevices: Error getting eNet Gateway devices: ${err}`);
-            } else {
-                adapter.log.debug(
-                    `getGatewayDevices: Connected to eNet Gateway for device setup: ${JSON.stringify(res)}`,
-                );
-                adapter.setState('info.connection', true, true);
-                setupGatewayDevices(gw, JSON.stringify(res));
-            }
             gw.disconnect();
+            if (gatewayMonitor.stopped) {
+                return;
+            }
+            if (
+                err ||
+                !Array.isArray(res?.ITEMS) ||
+                !Array.isArray(res?.LISTS) ||
+                res.ITEMS.some(item => typeof item?.TYPE !== 'string')
+            ) {
+                adapter.setState('info.connection', false, true);
+                adapter.log.error(`getGatewayDevices: ${err || 'Invalid project'}`);
+                gatewayMonitor.initializing = false;
+                gatewayMonitor.retryDiscovery(getGatewayDevices);
+                return;
+            }
+            if (!gatewayMonitor.push) {
+                adapter.setState('info.connection', true, true);
+            }
+            setupGatewayDevices(res).catch(error => {
+                if (!gatewayMonitor.stopped) {
+                    adapter.setState('info.connection', false, true);
+                    adapter.log.error(`Mobile Gate setup failed: ${error.message}`);
+                    gatewayMonitor.retryDiscovery(getGatewayDevices);
+                }
+            });
         });
     }
 }
 
-function setupGatewayDevices(gw, res) {
+async function setupGatewayDevices(ParsedJSON) {
+    SyncRoomsAndScenes = adapter.config.sync_roomsandscenes;
+    if (SyncRoomsAndScenes) {
+        adapter.getStates(`${adapter.namespace}.rooms.*`, function (_err, states) {
+            const toDelete = [];
+            for (const id in states) {
+                toDelete.push(id);
+            }
+            deleteGatewayStates(toDelete, function () {});
+        });
+
+        adapter.getStates(`${adapter.namespace}.scenes.*`, function (_err, states) {
+            const toDelete = [];
+            for (const id in states) {
+                toDelete.push(id);
+            }
+            deleteGatewayStates(toDelete, function () {});
+        });
+    }
+
     // 0 to 15: Scenes
-    // 16 to 41: Channel/Device 1 to 24
+    // 16 to 39: Channel/Device 1 to 24
     // 42 to 43: All on/off and Master Dim
-    gw = eNet.gateway({ host: adapter.config.ip });
+    const gw = eNet.gateway({ host: adapter.config.ip });
     gw.connect();
     gw.getVersion(function (err, res) {
         if (err) {
             adapter.log.error(`setupGatewayDevices: Error getting eNet Gateway version: ${err}`);
         } else {
-            adapter.setState('info.connection', true, true);
+            if (!gatewayMonitor.push && !gatewayMonitor.stopped) {
+                adapter.setState('info.connection', true, true);
+            }
             const ParsedJSON = JSON.parse(JSON.stringify(res));
             if (ParsedJSON) {
                 adapter.log.info(
@@ -1926,27 +1979,30 @@ function setupGatewayDevices(gw, res) {
         gw.disconnect();
     });
 
-    const ParsedJSON = JSON.parse(res);
     if (ParsedJSON) {
         adapter.log.debug(
             `setupGatewayDevices: Got JSON device information from eNet gateway. Count of Devices: ${
                 ParsedJSON.ITEMS.length
             }, ` + `Count of rooms: ${ParsedJSON.LISTS.length}`,
         );
+        // A newly installed instance has no channel objects yet. Publish only after creation.
+        const objects = [];
+        const values = [];
+        const createObject = (id, object) => objects.push([id, object]);
+        const initialize = (id, value) => values.push([id, value]);
         const DevicesCount = ParsedJSON.ITEMS.length;
         const RoomsCount = ParsedJSON.LISTS.length;
 
         // Setting up devices/channels
         adapter.log.debug('setupGatewayDevices: Reading Scenes/Channels/Devices...');
-        const channelArray = [];
+
         for (let x = 0; x < DevicesCount; x++) {
             const JSONDeviceType = ParsedJSON.ITEMS[x].TYPE;
             const DeviceType = JSONDeviceType.toUpperCase();
             switch (DeviceType) {
                 case 'SCENE':
                     if (SyncRoomsAndScenes === true) {
-                        adapter.setObjectNotExists(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}`, {
-                            _id: `${adapter.namespace}scenes.scene${ParsedJSON.ITEMS[x].NUMBER}`,
+                        createObject(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}`, {
                             type: 'channel',
                             common: {
                                 name: ParsedJSON.ITEMS[x].NAME,
@@ -1954,35 +2010,32 @@ function setupGatewayDevices(gw, res) {
                             native: {},
                         });
 
-                        adapter.setObjectNotExists(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
-                            _id: `${adapter.namespace}scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.ID`,
+                        createObject(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
                             type: 'state',
                             common: {
                                 name: `${ParsedJSON.ITEMS[x].NAME}:ID`,
                                 type: 'number', // wg Issue #86
                                 role: 'id',
-                                write: 'false',
-                                read: 'true',
+                                write: false,
+                                read: true,
                             },
                             native: {},
                         });
 
-                        adapter.setObjectNotExists(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
-                            _id: `${adapter.namespace}scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.NAME`,
+                        createObject(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
                             type: 'state',
                             common: {
                                 name: `${ParsedJSON.ITEMS[x].NAME}:NAME`,
                                 type: 'string',
                                 role: 'value',
-                                write: 'false',
-                                read: 'true',
+                                write: false,
+                                read: true,
                             },
                             native: {},
                         });
 
                         if (ParsedJSON.ITEMS[x].DIMMABLE) {
-                            adapter.setObjectNotExists(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, {
-                                _id: `${adapter.namespace}scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`,
+                            createObject(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, {
                                 type: 'state',
                                 common: {
                                     name: `${ParsedJSON.ITEMS[x].NAME}:LEVEL`,
@@ -1994,8 +2047,7 @@ function setupGatewayDevices(gw, res) {
                                 native: {},
                             });
                         } else {
-                            adapter.setObjectNotExists(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.STATE`, {
-                                _id: `${adapter.namespace}scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.STATE`,
+                            createObject(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.STATE`, {
                                 type: 'state',
                                 common: {
                                     name: `${ParsedJSON.ITEMS[x].NAME}:STATE`,
@@ -2006,17 +2058,11 @@ function setupGatewayDevices(gw, res) {
                             });
                         }
 
-                        adapter.setState(
-                            `scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.ID`,
-                            ParsedJSON.ITEMS[x].NUMBER,
-                            true,
-                        );
-                        adapter.setState(
-                            `scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.NAME`,
-                            ParsedJSON.ITEMS[x].NAME,
-                            true,
-                        );
-                        adapter.setState(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.STATE`, false, true);
+                        initialize(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.ID`, Number(ParsedJSON.ITEMS[x].NUMBER));
+                        initialize(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME);
+                        if (!ParsedJSON.ITEMS[x].DIMMABLE) {
+                            initialize(`scenes.scene${ParsedJSON.ITEMS[x].NUMBER}.STATE`, false);
+                        }
                         adapter.log.debug(
                             `setupGatewayDevices: Added Scene ID: ${ParsedJSON.ITEMS[x].NUMBER}, Name: ${
                                 ParsedJSON.ITEMS[x].NAME
@@ -2026,8 +2072,7 @@ function setupGatewayDevices(gw, res) {
                     break;
 
                 case 'BINAER':
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}`, {
                         type: 'channel',
                         common: {
                             name: ParsedJSON.ITEMS[x].NAME,
@@ -2035,33 +2080,30 @@ function setupGatewayDevices(gw, res) {
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.ID`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:ID`,
                             type: 'number', // wg Issue #86
                             role: 'id',
-                            write: 'false',
-                            read: 'true',
+                            write: false,
+                            read: true,
                         },
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:NAME`,
                             type: 'string',
                             role: 'value',
-                            write: 'false',
-                            read: 'true',
+                            write: false,
+                            read: true,
                         },
                         native: {},
                     });
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.STATE`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.STATE`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.STATE`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:STATE`,
@@ -2071,12 +2113,8 @@ function setupGatewayDevices(gw, res) {
                         native: {},
                     });
 
-                    if (x > 15 && x < 40) {
-                        // Do not subscribe scenes, master dim and all on/off!
-                        channelArray.push(x);
-                    }
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, ParsedJSON.ITEMS[x].NUMBER, true);
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME, true);
+                    initialize(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, Number(ParsedJSON.ITEMS[x].NUMBER));
+                    initialize(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME);
                     adapter.log.debug(
                         `setupGatewayDevices: Added Device ID: ${ParsedJSON.ITEMS[x].NUMBER}, Name: ${
                             ParsedJSON.ITEMS[x].NAME
@@ -2085,8 +2123,7 @@ function setupGatewayDevices(gw, res) {
                     break;
 
                 case 'DIMMER':
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}`, {
                         type: 'channel',
                         common: {
                             name: ParsedJSON.ITEMS[x].NAME,
@@ -2094,34 +2131,31 @@ function setupGatewayDevices(gw, res) {
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.ID`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:ID`,
                             type: 'number', //wg. Issue #86
                             role: 'id',
-                            write: 'false',
-                            read: 'true',
+                            write: false,
+                            read: true,
                         },
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:NAME`,
                             type: 'string',
                             role: 'value',
-                            write: 'false',
-                            read: 'true',
+                            write: false,
+                            read: true,
                         },
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:LEVEL`,
@@ -2133,12 +2167,8 @@ function setupGatewayDevices(gw, res) {
                         native: {},
                     });
 
-                    if (x > 15 && x < 40) {
-                        // Do not subscribe scenes, master dim and all on/off!
-                        channelArray.push(x);
-                    }
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, ParsedJSON.ITEMS[x].NUMBER, true);
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME, true);
+                    initialize(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, Number(ParsedJSON.ITEMS[x].NUMBER));
+                    initialize(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME);
                     adapter.log.debug(
                         `setupGatewayDevices: Added Device ID: ${ParsedJSON.ITEMS[x].NUMBER}, Name: ${
                             ParsedJSON.ITEMS[x].NAME
@@ -2147,8 +2177,7 @@ function setupGatewayDevices(gw, res) {
                     break;
 
                 case 'JALOUSIE':
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}`, {
                         type: 'channel',
                         common: {
                             name: ParsedJSON.ITEMS[x].NAME,
@@ -2156,34 +2185,31 @@ function setupGatewayDevices(gw, res) {
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.ID`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:ID`,
                             type: 'number',
                             role: 'id',
-                            write: 'false',
-                            read: 'true',
+                            write: false,
+                            read: true,
                         },
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:NAME`,
                             type: 'string',
                             role: 'value',
-                            write: 'false',
-                            read: 'true',
+                            write: false,
+                            read: true,
                         },
                         native: {},
                     });
 
-                    adapter.setObjectNotExists(`channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, {
-                        _id: `${adapter.namespace}channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`,
+                    createObject(`channel${ParsedJSON.ITEMS[x].NUMBER}.LEVEL`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.ITEMS[x].NAME}:LEVEL`,
@@ -2195,12 +2221,8 @@ function setupGatewayDevices(gw, res) {
                         native: {},
                     });
 
-                    if (x > 15 && x < 40) {
-                        // Do not subscribe scenes, master dim and all on/off!
-                        channelArray.push(x);
-                    }
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, ParsedJSON.ITEMS[x].NUMBER, true);
-                    adapter.setState(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME, true);
+                    initialize(`channel${ParsedJSON.ITEMS[x].NUMBER}.ID`, Number(ParsedJSON.ITEMS[x].NUMBER));
+                    initialize(`channel${ParsedJSON.ITEMS[x].NUMBER}.NAME`, ParsedJSON.ITEMS[x].NAME);
                     adapter.log.debug(
                         `setupGatewayDevices: Added Device ID: ${ParsedJSON.ITEMS[x].NUMBER}, Name: ${
                             ParsedJSON.ITEMS[x].NAME
@@ -2224,8 +2246,7 @@ function setupGatewayDevices(gw, res) {
         if (SyncRoomsAndScenes) {
             adapter.log.debug('setupGatewayDevices: Reading Rooms...');
             for (let x = 0; x < RoomsCount; x++) {
-                adapter.setObjectNotExists(`rooms.room${ParsedJSON.LISTS[x].NUMBER}`, {
-                    _id: `${adapter.namespace}rooms.room${ParsedJSON.ITEMS[x].NUMBER}`,
+                createObject(`rooms.room${ParsedJSON.LISTS[x].NUMBER}`, {
                     type: 'channel',
                     common: {
                         name: ParsedJSON.LISTS[x].NAME,
@@ -2233,28 +2254,26 @@ function setupGatewayDevices(gw, res) {
                     native: {},
                 });
 
-                adapter.setObjectNotExists(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.ID`, {
-                    _id: `${adapter.namespace}rooms.room${ParsedJSON.ITEMS[x].NUMBER}.ID`,
+                createObject(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.ID`, {
                     type: 'state',
                     common: {
                         name: `${ParsedJSON.LISTS[x].NAME}:ID`,
                         type: 'number', // wg Issue #86
                         role: 'id',
-                        write: 'false',
-                        read: 'true',
+                        write: false,
+                        read: true,
                     },
                     native: {},
                 });
 
-                adapter.setObjectNotExists(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.NAME`, {
-                    _id: `${adapter.namespace}rooms.room${ParsedJSON.ITEMS[x].NUMBER}.NAME`,
+                createObject(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.NAME`, {
                     type: 'state',
                     common: {
                         name: `${ParsedJSON.LISTS[x].NAME}:NAME`,
                         type: 'string',
                         role: 'value',
-                        write: 'false',
-                        read: 'true',
+                        write: false,
+                        read: true,
                     },
                     native: {},
                 });
@@ -2262,23 +2281,22 @@ function setupGatewayDevices(gw, res) {
                 if (ParsedJSON.LISTS[x].ITEMS_ORDER) {
                     // There are devices in this room
                     const DevicesInRoom = ParsedJSON.LISTS[x].ITEMS_ORDER;
-                    adapter.setObjectNotExists(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.DEVICES`, {
-                        _id: `${adapter.namespace}rooms.room${ParsedJSON.ITEMS[x].NUMBER}.DEVICES`,
+                    createObject(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.DEVICES`, {
                         type: 'state',
                         common: {
                             name: `${ParsedJSON.LISTS[x].NAME}:DEVICES`,
                             type: 'string',
                             role: 'value',
-                            write: 'false',
-                            read: 'true',
+                            write: false,
+                            read: true,
                         },
                         native: {},
                     });
-                    adapter.setState(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.DEVICES`, DevicesInRoom.toString(), true);
+                    initialize(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.DEVICES`, DevicesInRoom.toString());
                 }
 
-                adapter.setState(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.ID`, ParsedJSON.LISTS[x].NUMBER, true);
-                adapter.setState(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.NAME`, ParsedJSON.LISTS[x].NAME, true);
+                initialize(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.ID`, Number(ParsedJSON.LISTS[x].NUMBER));
+                initialize(`rooms.room${ParsedJSON.LISTS[x].NUMBER}.NAME`, ParsedJSON.LISTS[x].NAME);
                 adapter.log.debug(
                     `setupGatewayDevices: Added Room ID: ${ParsedJSON.LISTS[x].NUMBER}, Name: ${
                         ParsedJSON.LISTS[x].NAME
@@ -2287,9 +2305,7 @@ function setupGatewayDevices(gw, res) {
             }
         }
 
-        adapter.log.debug(`setupGatewayDevices: Channels for subscription: ${channelArray.toString()}`);
-        adapter.setObjectNotExists('eNet.subscribeable_channels', {
-            _id: `${adapter.namespace}eNet.subscribeable_channels`,
+        createObject('eNet.subscribeable_channels', {
             type: 'state',
             common: {
                 name: 'eNet channels to subscribe for',
@@ -2301,6 +2317,19 @@ function setupGatewayDevices(gw, res) {
             native: {},
         });
 
+        await Promise.all(objects.map(([id, object]) => adapter.setObjectNotExistsAsync(id, object)));
+        if (gatewayMonitor.stopped) {
+            return;
+        }
+        for (const [id, value] of values) {
+            adapter.setState(id, value, true);
+        }
+        const channelArray = await gatewayMonitor.configure(ParsedJSON.ITEMS);
+        if (gatewayMonitor.stopped) {
+            return;
+        }
+        gatewayMonitor.initializing = false;
+        adapter.log.debug(`setupGatewayDevices: Channels for subscription: ${channelArray.toString()}`);
         adapter.setState('eNet.subscribeable_channels', JSON.stringify(channelArray), true);
     }
 }

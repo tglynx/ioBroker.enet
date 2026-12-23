@@ -13,5 +13,15 @@
     "sync_roomsandscenes": "Synchronize Rooms and Scenes from eNet Gateway",
     "usernamelabel": "Benutzername",
     "ip_label": "Имя хоста или IP -адрес для подключения",
-    "port_label": "номер порта для подключения"
+    "port_label": "номер порта для подключения",
+    "gatewayMode": "Обновления шлюза",
+    "gatewayPolling": "Опрос",
+    "gatewayPush": "Push",
+    "gatewayReadOnly": "Только чтение",
+    "gatewayReadOnlyHelp": "Не отправлять команды устройствам. При попытке записи восстанавливать последнее подтверждённое значение, если оно доступно.",
+    "gatewayAcknowledge": "Подтверждать получение (экспериментально)",
+    "gatewayAcknowledgeHelp": "Подтверждать получение push-сообщений. Подтверждение не управляет устройствами.",
+    "quality": "Качество данных",
+    "lastUpdate": "Последнее обновление",
+    "lastConfirmed": "Последнее подтверждённое значение"
 }

@@ -65,10 +65,40 @@
       "lg": 4,
       "xl": 4
     },
+    "gatewayMode": {
+      "newLine": true,
+      "type": "select",
+      "label": "gatewayMode",
+      "default": "polling",
+      "hidden": "data.devicetype !== 'Gateway'",
+      "options": [
+        {"value": "polling", "label": "gatewayPolling"},
+        {"value": "push", "label": "gatewayPush"}
+      ],
+      "xs": 12,
+      "md": 4
+    },
+    "gatewayReadOnly": {
+      "type": "checkbox",
+      "label": "gatewayReadOnly",
+      "help": "gatewayReadOnlyHelp",
+      "hidden": "data.devicetype !== 'Gateway'",
+      "xs": 12,
+      "md": 4
+    },
+    "gatewayAcknowledge": {
+      "type": "checkbox",
+      "label": "gatewayAcknowledge",
+      "help": "gatewayAcknowledgeHelp",
+      "hidden": "data.devicetype !== 'Gateway' || data.gatewayMode !== 'push'",
+      "xs": 12,
+      "md": 4
+    },
     "interval": {
       "newLine": true,
       "type": "number",
       "label": "interval",
+      "hidden": "data.devicetype === 'Gateway' && data.gatewayMode === 'push'",
       "xs": 12,
       "sm": 12,
       "md": 4,

@@ -13,6 +13,24 @@ Jung/Gira eNet Smarthome Adapter for [ioBroker smart home system](https://www.io
 
 Control Jung/Gira eNet smarthome devices using the Jung/Gira eNet Mobile Gate Wireless IP gateway (https://www.gira.com/en_GB/gebaeudetechnik/systeme/enet/enet-produkte/bediengeraete/enet-mobile-gate.html) or the Jung/Gira eNet Smart Home Server.
 
+## Mobile Gate feedback
+
+**Polling** is the default for new and existing instances. The adapter requests feedback at the configured interval and skips a cycle if the previous request is still open.
+
+**Push** keeps one subscription open for channel updates. The adapter retries project discovery and reconnects after a disconnect with increasing delays. Push runs without a polling timer. To switch back, select **Polling** and save. In push mode, `info.connection` indicates that the gateway has accepted a subscription. Individual channels can still be waiting for feedback.
+
+When testing alongside Homebridge, start with **Read only** enabled and **Acknowledge updates (experimental)** disabled. Read only prevents the adapter from forwarding switch, dimmer and blind commands. If a client tries to write a value, the adapter restores the latest valid reading received since startup. This local correction leaves the feedback quality and timestamps unchanged. Before the first valid reading, the request stays unacknowledged. Read only does not change ioBroker permissions. The optional receipt acknowledges an incoming push message to the gateway. Both options are off by default. These settings have no effect on the eNet Smart Home Server.
+
+The existing `channelN.STATE` and `channelN.LEVEL` IDs are preserved. Each monitored channel also has three read-only data points.
+
+| Data point | Meaning |
+| --- | --- |
+| `quality` | `confirmed` for valid feedback, `unknown` for an invalid or unavailable value, `stale` while waiting for fresh feedback after setup, a disconnect or a missing poll result |
+| `lastUpdate` | Local receipt time of the latest report, including an unknown value |
+| `lastConfirmed` | Local receipt time of the last valid report |
+
+Times are Unix milliseconds. Unknown or missing feedback preserves the last valid value and confirmation time. A quiet push channel can stay confirmed indefinitely. Check the timestamps if your automation requires recent feedback.
+
 ## Changelog
 
 <!--
@@ -20,7 +38,8 @@ Control Jung/Gira eNet smarthome devices using the Jung/Gira eNet Mobile Gate Wi
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
-* (tglynx) Add a Mobile Gate subscription client and loopback tests. Existing polling is unchanged.
+* (tglynx) Add optional Mobile Gate push updates, read-only mode and per-channel feedback diagnostics.
+* (tglynx) Add a Mobile Gate subscription client and loopback tests.
 * (tglynx) Avoid duplicate gateway polling, preserve valid readings and handle server logout safely.
 * (tglynx) Update test tooling and add offline tests for Mobile Gate and Smart Home Server on Node.js 22, 24 and 26.
 

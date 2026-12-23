@@ -51,7 +51,7 @@ class MobileGate extends EventEmitter {
     /**
      * Push one batch to every matching subscriber.
      *
-     * @param {{ NUMBER: string | number }[]} values Simulated channel reports.
+     * @param {{ NUMBER: string | number, STATE?: string, VALUE?: string | number }[]} values Simulated channel reports.
      * @param {string} timestamp Protocol timestamp.
      */
     publish(values, timestamp) {

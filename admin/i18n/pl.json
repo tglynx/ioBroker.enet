@@ -13,5 +13,15 @@
     "sync_roomsandscenes": "Synchronizować pokoje i sceny z ENET GATEY",
     "usernamelabel": "Nazwa użytkownika",
     "ip_label": "Nazwa hosta lub adres IP do połączenia",
-    "port_label": "Numer portu do połączenia"
+    "port_label": "Numer portu do połączenia",
+    "gatewayMode": "Aktualizacje bramki",
+    "gatewayPolling": "Odpytywanie",
+    "gatewayPush": "Push",
+    "gatewayReadOnly": "Tylko odczyt",
+    "gatewayReadOnlyHelp": "Blokuj polecenia wysyłane do urządzeń. Przy próbie zapisu przywróć ostatnią potwierdzoną wartość, jeśli jest dostępna.",
+    "gatewayAcknowledge": "Potwierdzaj odbiór (eksperymentalne)",
+    "gatewayAcknowledgeHelp": "Potwierdzaj odbiór wiadomości push. Potwierdzenie nie steruje urządzeniami.",
+    "quality": "Jakość odczytu",
+    "lastUpdate": "Ostatnia aktualizacja",
+    "lastConfirmed": "Ostatni potwierdzony odczyt"
 }

@@ -3,7 +3,11 @@
 const { describe, it } = require('mocha');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { EventEmitter } = require('node:events');
+const { setImmediate: tick, setTimeout: sleep } = require('node:timers/promises');
+const { MobileGate } = require('../fixtures/mobile-gate');
+const GatewaySession = require('../../lib/gateway-session');
+const GatewayMonitor = require('../../lib/gateway-monitor');
+const { EventEmitter, once } = require('node:events');
 const proxyquire = require('proxyquire').noCallThru();
 
 /**
@@ -13,8 +17,9 @@ const proxyquire = require('proxyquire').noCallThru();
  * @param {object} [config] Overrides for the offline configuration.
  * @param {{ITEMS: object[], LISTS: object[]} | null} [project] Project returned by the gateway.
  * @param {{ states?: Record<string, any>, objects?: Record<string, any> }} [existing] Previously stored objects and state values.
+ * @param {typeof GatewayMonitor} [Monitor] Monitor implementation.
  */
-function fixture(devicetype, config = {}, project = null, existing = {}) {
+function fixture(devicetype, config = {}, project = null, existing = {}, Monitor = GatewayMonitor) {
     const requests = [];
     const commands = [];
     const states = new Map(Object.entries(existing.states || {}));
@@ -73,6 +78,7 @@ function fixture(devicetype, config = {}, project = null, existing = {}) {
             this.config = { devicetype, interval: 0, ip: '', connection_type_ssl: false, ...config };
             this.log = {
                 info() {},
+                warn() {},
                 debug() {},
                 error(message) {
                     errors.push(message);
@@ -84,6 +90,9 @@ function fixture(devicetype, config = {}, project = null, existing = {}) {
         }
         setState(id, val, ack) {
             states.set(id, { val, ack });
+        }
+        async setStateChangedAsync(id, val, ack) {
+            this.setStateChanged(id, val, ack);
         }
         setStateChanged(id, val, ack) {
             if (states.get(id)?.val !== val || states.get(id)?.ack !== ack) {
@@ -103,6 +112,10 @@ function fixture(devicetype, config = {}, project = null, existing = {}) {
         getForeignObject(id) {
             lookups.push(id);
         }
+        async setObjectNotExistsAsync(id, obj) {
+            await Promise.resolve();
+            this.setObjectNotExists(id, obj);
+        }
         setObjectNotExists(id, obj) {
             if (!objects.has(id)) {
                 objects.set(id, obj);
@@ -110,6 +123,7 @@ function fixture(devicetype, config = {}, project = null, existing = {}) {
         }
     }
     const start = proxyquire('../../main', {
+        './lib/gateway-monitor': Monitor,
         '@iobroker/adapter-core': { Adapter },
         [path.resolve(__dirname, '../../lib/enet')]: { gateway: () => gateway },
         http: transport('http'),
@@ -172,8 +186,12 @@ describe('Adapter lifecycle and connection modes', () => {
         assert.deepEqual(requests, []);
     });
 
-    it('keeps the gateway channel IDs and reports connection until unload', () => {
-        const { options, states, commands } = fixture('Gateway', { ip: 'gateway.invalid' }, sampleProject());
+    it('keeps the gateway channel IDs and reports connection until unload', async () => {
+        const { options, states, commands, objects } = fixture('Gateway', { ip: 'gateway.invalid' }, sampleProject());
+        assert.equal(states.has('channel16.NAME'), false);
+        await tick();
+        assert.equal(objects.get('channel16.ID').common.read, true);
+        assert.equal(objects.get('channel17.NAME').common.write, false);
         assert.deepEqual(states.get('info.connection'), { val: true, ack: true });
         assert.deepEqual(states.get('channel16.NAME'), { val: 'Desk', ack: true });
         assert.deepEqual(states.get('channel17.NAME'), { val: 'Hall', ack: true });
@@ -183,12 +201,13 @@ describe('Adapter lifecycle and connection modes', () => {
         assert.deepEqual(states.get('info.connection'), { val: false, ack: true });
     });
 
-    it('preserves custom names and confirmed readings when rediscovering devices', () => {
+    it('preserves custom names and confirmed readings when rediscovering devices', async () => {
         const existing = {
             states: { 'channel16.LEVEL': { val: 63, ack: true }, 'channel17.STATE': { val: true, ack: true } },
             objects: { 'channel16.LEVEL': { type: 'state', common: { name: 'My desk light' } } },
         };
         const { states, objects } = fixture('Gateway', { ip: 'gateway.invalid' }, sampleProject(), existing);
+        await tick();
         assert.equal(objects.get('channel16.LEVEL').common.name, 'My desk light');
         assert.deepEqual(states.get('channel16.LEVEL'), { val: 63, ack: true });
         assert.deepEqual(states.get('channel17.STATE'), { val: true, ack: true });
@@ -204,12 +223,13 @@ describe('Adapter lifecycle and connection modes', () => {
         assert.deepEqual(commands, ['project']);
     });
 
-    it('schedules one poll after project discovery and handles sign-in success and failure', () => {
+    it('schedules one poll after project discovery and handles sign-in success and failure', async () => {
         const { polls, commands, channelUpdates, subscriptions, states } = fixture(
             'Gateway',
             { ip: 'gateway.invalid', interval: 1000 },
             sampleProject(),
         );
+        await tick();
         assert.equal(polls.size, 1);
         assert.deepEqual(subscriptions, ['*']);
         const [poll] = polls;
@@ -222,12 +242,13 @@ describe('Adapter lifecycle and connection modes', () => {
         assert.deepEqual(states.get('info.connection'), { val: true, ack: true });
     });
 
-    it('does not invent readings on discovery and acknowledges real switch and level values', () => {
+    it('does not invent readings on discovery and acknowledges real switch and level values', async () => {
         const { polls, channelUpdates, states, commands } = fixture(
             'Gateway',
             { ip: 'gateway.invalid', interval: 1000 },
             sampleProject(),
         );
+        await tick();
         assert.equal(states.has('channel17.STATE'), false);
         assert.equal(states.has('channel16.LEVEL'), false);
         const [poll] = polls;
@@ -245,12 +266,13 @@ describe('Adapter lifecycle and connection modes', () => {
         assert.equal(commands.length, 2);
     });
 
-    it('preserves confirmed readings on missing, unknown or invalid feedback', () => {
+    it('preserves confirmed readings on missing, unknown or invalid feedback', async () => {
         const { polls, channelUpdates, states } = fixture(
             'Gateway',
             { ip: 'gateway.invalid', interval: 1000 },
             sampleProject(),
         );
+        await tick();
         const [poll] = polls;
         poll.callback();
         states.set('channel17.STATE', { val: true, ack: true });
@@ -356,4 +378,320 @@ describe('Adapter lifecycle and connection modes', () => {
             assert.deepEqual(commands, []);
         });
     }
+});
+
+// The real adapter and subscription run together. Only redirect the socket to the simulator.
+describe('Mobile Gate monitoring in the adapter', function () {
+    this.timeout(5000);
+
+    it('keeps polling as the default and blocks actuator writes in read-only mode', async () => {
+        const { options, commands, states, objects, polls, channelUpdates } = fixture(
+            'Gateway',
+            { ip: 'gateway.invalid', interval: 10000, gatewayReadOnly: true },
+            sampleProject(),
+        );
+        options.stateChange('enet.0.channel16.LEVEL', { val: 92, ack: false });
+        options.stateChange('enet.0.channel17.STATE', { val: true, ack: false });
+        assert.deepEqual(commands, ['project']);
+        assert.equal(polls.size, 1);
+        await tick();
+        const [poll] = polls;
+        poll.callback();
+        poll.callback();
+        assert.deepEqual(commands, ['project', ['signIn', [16, 17]]]);
+        assert.equal(states.get('channel16.quality').val, 'stale');
+        channelUpdates.emit('reply', null, { ITEMS: [16, 17] });
+        channelUpdates.emit('16', null, { NUMBER: '16', VALUE: '86', STATE: 'ON' });
+        await tick();
+        assert.deepEqual(states.get('channel16.LEVEL'), { val: 86, ack: true });
+        assert.equal(states.get('channel16.quality').val, 'confirmed');
+        const timestamp = states.get('channel16.lastConfirmed').val;
+        assert.ok(Number.isInteger(timestamp));
+        assert.equal(timestamp, states.get('channel16.lastUpdate').val);
+        assert.equal(objects.get('channel16.lastConfirmed').common.write, false);
+        assert.equal(Object.keys(objects.get('channel16.quality').common.name).length, 11);
+        options.unload(() => {});
+        assert.equal(states.get('channel16.quality').val, 'stale');
+        assert.equal(states.get('channel16.lastConfirmed').val, timestamp);
+    });
+
+    it('does not acknowledge an invented value before receiving any feedback', async () => {
+        const { options, states, commands } = fixture(
+            'Gateway',
+            { ip: 'gateway.invalid', gatewayReadOnly: true },
+            sampleProject(),
+        );
+        await tick();
+        const request = { val: 100, ack: false };
+        states.set('channel16.LEVEL', request);
+        options.stateChange('enet.0.channel16.LEVEL', request);
+        await tick();
+        assert.deepEqual(states.get('channel16.LEVEL'), request);
+        assert.equal(states.get('channel16.quality').val, 'stale');
+        assert.equal(states.has('channel16.lastConfirmed'), false);
+        assert.deepEqual(commands, ['project']);
+    });
+
+    it('restores zero and false locally without confirming the request or refreshing diagnostics', async () => {
+        const { options, states, commands, polls, channelUpdates } = fixture(
+            'Gateway',
+            { ip: 'gateway.invalid', interval: 10000, gatewayReadOnly: true },
+            sampleProject(),
+        );
+        await tick();
+        const [poll] = polls;
+        poll.callback();
+        channelUpdates.emit('reply', null, { ITEMS: [16, 17] });
+        channelUpdates.emit('16', null, { NUMBER: 16, VALUE: 0 });
+        channelUpdates.emit('17', null, { NUMBER: 17, STATE: 'OFF' });
+        await tick();
+        const before = new Map(states);
+        for (const { key, val } of [
+            { key: 'channel16.LEVEL', val: 100 },
+            { key: 'channel17.STATE', val: true },
+            { key: 'channel16.LEVEL', val: 0 },
+        ]) {
+            const request = { val, ack: false };
+            states.set(key, request);
+            options.stateChange(`enet.0.${key}`, request);
+            await tick();
+            assert.deepEqual(states, before);
+        }
+        assert.deepEqual(commands, ['project', ['signIn', [16, 17]]]);
+    });
+
+    it('lets new feedback win even if a read-only restoration is still in flight', async () => {
+        const writes = [];
+        let release = () => {};
+        const pending = new Promise(resolve => {
+            release = () => resolve(undefined);
+        });
+        const monitor = new GatewayMonitor({
+            config: { gatewayReadOnly: true },
+            setState() {},
+            async setStateChangedAsync(id, value, ack) {
+                if (value === 65 && writes.length === 1) {
+                    await pending;
+                }
+                writes.push([id, value, ack]);
+            },
+        });
+        monitor.publishValue('channel16.LEVEL', 65);
+        await tick();
+        monitor.restoreReading('channel16.LEVEL');
+        await tick();
+        monitor.publishValue('channel16.LEVEL', 32);
+        await tick();
+        assert.equal(writes.length, 1);
+        release();
+        await tick();
+        assert.deepEqual(
+            writes.map(r => r[1]),
+            [65, 65, 32],
+        );
+        monitor.stop();
+        monitor.restoreReading('channel16.LEVEL');
+        await tick();
+        assert.equal(writes.length, 3);
+    });
+
+    it('uses the project channel number for sparse projects and leaves scene 42 alone', async () => {
+        const items = [
+            { NUMBER: '19', TYPE: 'Binaer', NAME: 'Hall' },
+            { NUMBER: 30, TYPE: 'Jalousie', NAME: 'Shutter' },
+            { NUMBER: 42, TYPE: 'Scene', NAME: 'Master' },
+        ];
+        const { states, objects, polls, channelUpdates } = fixture(
+            'Gateway',
+            { ip: 'gateway.invalid', interval: 10000 },
+            { ITEMS: items, LISTS: [] },
+            { objects: { 'channel19.quality': { common: { name: 'Custom' } } } },
+        );
+        await tick();
+        assert.deepEqual(JSON.parse(states.get('eNet.subscribeable_channels').val), [19, 30]);
+        assert.equal(objects.get('channel19.quality').common.name, 'Custom');
+        assert.equal(objects.has('channel42.quality'), false);
+        const [poll] = polls;
+        poll.callback();
+        channelUpdates.emit('30', null, { NUMBER: 30, VALUE: '0' });
+        await tick();
+        assert.deepEqual(states.get('channel30.LEVEL'), { val: 0, ack: true });
+        assert.equal(states.get('channel30.quality').val, 'confirmed');
+    });
+
+    it('does not apply Mobile Gate options to the Smart Home Server', () => {
+        const { polls, commands, requests, options, lookups } = fixture('Server', {
+            ip: 'server.invalid',
+            interval: 30000,
+            gatewayMode: 'push',
+            gatewayReadOnly: true,
+            gatewayAcknowledge: true,
+        });
+        assert.equal(polls.size, 1);
+        assert.equal(requests[0].body.method, 'getDigestAuthentificationInfos');
+        options.stateChange('enet.0.room.device.value', { val: true, ack: false });
+        assert.deepEqual(lookups, ['enet.0.room.device']);
+        assert.deepEqual(commands, []);
+    });
+
+    for (const acknowledge of [false, true]) {
+        it(`runs a single push subscription, receipts ${acknowledge ? 'on' : 'off'}, and recovers after disconnect`, async () => {
+            const gate = new MobileGate();
+            const endpoint = await gate.listen();
+            class LocalSession extends GatewaySession {
+                constructor(opts) {
+                    super({ ...opts, ...endpoint, retryMs: 30 });
+                }
+            }
+            const Monitor = proxyquire('../../lib/gateway-monitor', { './gateway-session': LocalSession });
+            const request = once(gate, 'request');
+            const { options, states, polls, commands } = fixture(
+                'Gateway',
+                {
+                    ip: '127.0.0.1',
+                    interval: 10000,
+                    gatewayMode: 'push',
+                    gatewayReadOnly: true,
+                    gatewayAcknowledge: acknowledge,
+                },
+                sampleProject(),
+                {},
+                Monitor,
+            );
+            const waitFor = async condition => {
+                for (let i = 0; i < 150 && !condition(); i++) {
+                    await sleep(10);
+                }
+                assert.ok(condition());
+            };
+            const value = id => states.get(id)?.val;
+            try {
+                const [peer, msg] = await request;
+                assert.equal(polls.size, 0);
+                assert.equal(msg.CMD, 'ITEM_VALUE_SIGN_IN_REQ');
+                assert.deepEqual(msg.ITEMS.map(Number), [16, 17]);
+                assert.equal(value('info.connection'), false);
+                peer.accept(msg.ITEMS);
+                gate.publish(
+                    [
+                        { NUMBER: '16', STATE: 'ON', VALUE: '86' },
+                        { NUMBER: 17, STATE: 'OFF' },
+                    ],
+                    '11',
+                );
+                await waitFor(() => value('channel16.quality') === 'confirmed' && value('channel17.STATE') === false);
+                assert.equal(value('info.connection'), true);
+                assert.equal(value('channel16.LEVEL'), 86);
+                const confirmed = value('channel16.lastConfirmed');
+                states.set('channel17.STATE', { val: true, ack: false });
+                options.stateChange('enet.0.channel17.STATE', { val: true, ack: false });
+                await tick();
+                assert.deepEqual(states.get('channel17.STATE'), { val: false, ack: true });
+                assert.deepEqual(commands, ['project']);
+                await sleep(10);
+                gate.publish([{ NUMBER: 16, STATE: 'UNDEFINED', VALUE: '0' }], '12');
+                await waitFor(() => value('channel16.quality') === 'unknown');
+                assert.ok(value('channel16.lastUpdate') > confirmed);
+                const invalidAt = value('channel16.lastUpdate');
+                states.set('channel16.LEVEL', { val: 17, ack: false });
+                options.stateChange('enet.0.channel16.LEVEL', { val: 17, ack: false });
+                await tick();
+                assert.deepEqual(states.get('channel16.LEVEL'), { val: 86, ack: true });
+                assert.equal(value('channel16.quality'), 'unknown');
+                assert.equal(value('channel16.lastUpdate'), invalidAt);
+                assert.equal(value('channel16.lastConfirmed'), confirmed);
+                assert.equal(value('channel16.LEVEL'), 86);
+                if (acknowledge) {
+                    await waitFor(() => gate.frames.length >= 3);
+                }
+                assert.deepEqual(
+                    gate.frames.map(x => x.message.CMD),
+                    ['ITEM_VALUE_SIGN_IN_REQ', ...(acknowledge ? ['ITEM_VALUE_RES', 'ITEM_VALUE_RES'] : [])],
+                );
+                const rejoin = once(gate, 'request');
+                peer.socket.destroy();
+                const [next, sub] = await rejoin;
+                assert.equal(value('info.connection'), false);
+                assert.equal(value('channel17.quality'), 'stale');
+                assert.equal(value('channel16.lastConfirmed'), confirmed);
+                states.set('channel17.STATE', { val: true, ack: false });
+                options.stateChange('enet.0.channel17.STATE', { val: true, ack: false });
+                await tick();
+                assert.deepEqual(states.get('channel17.STATE'), { val: false, ack: true });
+                assert.equal(value('channel17.quality'), 'stale');
+                next.accept(sub.ITEMS);
+                await waitFor(() => value('info.connection'));
+                assert.equal(value('channel16.quality'), 'stale');
+                gate.publish([{ NUMBER: 17, STATE: 'ON' }], '13');
+                await waitFor(() => value('channel17.STATE') === true);
+                assert.equal(value('channel17.quality'), 'confirmed');
+                assert.equal(value('channel16.quality'), 'stale');
+            } finally {
+                options.unload(() => {});
+                await gate.close();
+            }
+            assert.equal(value('info.connection'), false);
+            assert.equal(value('channel17.quality'), 'stale');
+        });
+    }
+});
+
+describe('Mobile Gate startup and configuration', function () {
+    this.timeout(5000);
+
+    it('retries failed discovery without polling and cancels retries on unload', async () => {
+        const { options, commands, polls, states } = fixture('Gateway', {
+            ip: 'gateway.invalid',
+            interval: 10000,
+            gatewayMode: 'push',
+        });
+        try {
+            await sleep(1150);
+            assert.deepEqual(commands, ['project', 'project']);
+            assert.equal(polls.size, 0);
+            assert.equal(states.get('info.connection').val, false);
+        } finally {
+            options.unload(() => {});
+        }
+        await sleep(2100);
+        assert.deepEqual(commands, ['project', 'project']);
+    });
+
+    it('never forwards changes to diagnostic states as commands', () => {
+        const { options, commands, lookups } = fixture('Gateway');
+        for (const key of ['quality', 'lastConfirmed', 'lastUpdate', 'NAME']) {
+            options.stateChange(`enet.0.channel16.${key}`, { val: 1, ack: false });
+        }
+        assert.deepEqual(commands, []);
+        assert.deepEqual(lookups, []);
+    });
+
+    it('ships safe defaults and all Mobile Gate labels in eleven languages', () => {
+        const { native } = require('../../io-package.json');
+        const { items } = require('../../admin/jsonConfig.json');
+        assert.equal(native.gatewayMode, 'polling');
+        assert.equal(native.gatewayAcknowledge, false);
+        assert.equal(native.gatewayReadOnly, false);
+        assert.deepEqual(
+            items.gatewayMode.options.map(option => option.value),
+            ['polling', 'push'],
+        );
+        const keys = [
+            items.gatewayMode.label,
+            ...items.gatewayMode.options.map(option => option.label),
+            items.gatewayReadOnly.label,
+            items.gatewayReadOnly.help,
+            items.gatewayAcknowledge.label,
+            items.gatewayAcknowledge.help,
+            'quality',
+            'lastUpdate',
+            'lastConfirmed',
+        ];
+        for (const lang of ['en', 'de', 'ru', 'pt', 'nl', 'fr', 'it', 'es', 'pl', 'uk', 'zh-cn']) {
+            const labels = require(`../../admin/i18n/${lang}.json`);
+            for (const key of keys) {
+                assert.ok(labels[key]?.trim(), `${lang} ${key}`);
+            }
+        }
+    });
 });

@@ -155,6 +155,9 @@
     "interval": 30000,
     "connection_type_ssl": false,
     "connection_port": 80,
+    "gatewayMode": "polling",
+    "gatewayReadOnly": false,
+    "gatewayAcknowledge": false,
     "sync_roomsandscenes": false
   },
   "protectedNative": [

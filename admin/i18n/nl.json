@@ -13,5 +13,15 @@
     "sync_roomsandscenes": "Synchronize Rooms and Scenes from eNet Gateway",
     "usernamelabel": "Benutzername",
     "ip_label": "Hostnaam of IP -adres voor verbinding",
-    "port_label": "Poortnummer voor verbinding"
+    "port_label": "Poortnummer voor verbinding",
+    "gatewayMode": "Gateway-updates",
+    "gatewayPolling": "Periodiek opvragen",
+    "gatewayPush": "Push",
+    "gatewayReadOnly": "Alleen lezen",
+    "gatewayReadOnlyHelp": "Blokkeer opdrachten aan apparaten. Herstel bij een schrijfpoging de laatst bevestigde waarde als die beschikbaar is.",
+    "gatewayAcknowledge": "Ontvangst bevestigen (experimenteel)",
+    "gatewayAcknowledgeHelp": "Bevestig ontvangen pushberichten. De bevestiging bedient geen apparaten.",
+    "quality": "Kwaliteit van de meting",
+    "lastUpdate": "Laatste update",
+    "lastConfirmed": "Laatste bevestigde meting"
 }

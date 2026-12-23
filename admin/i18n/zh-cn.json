@@ -13,5 +13,15 @@
     "sync_roomsandscenes": "从ENET网关同步房间和场景",
     "usernamelabel": "用户名",
     "ip_label": "主机名或IP Adress用于连接",
-    "port_label": "连接的端口号"
+    "port_label": "连接的端口号",
+    "gatewayMode": "网关更新方式",
+    "gatewayPolling": "轮询",
+    "gatewayPush": "推送",
+    "gatewayReadOnly": "只读",
+    "gatewayReadOnlyHelp": "不向设备发送控制命令。尝试写入时，如有已确认的值，则恢复最近一次确认的值。",
+    "gatewayAcknowledge": "确认接收（实验性）",
+    "gatewayAcknowledgeHelp": "确认收到推送消息，不会控制设备。",
+    "quality": "读数质量",
+    "lastUpdate": "上次更新时间",
+    "lastConfirmed": "上次确认读数的时间"
 }

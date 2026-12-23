@@ -13,5 +13,15 @@
     "sync_roomsandscenes": "Synchronize Rooms and Scenes from eNet Gateway",
     "usernamelabel": "Benutzername",
     "ip_label": "Nome host o indirizzo IP per la connessione",
-    "port_label": "Numero di porta per connessione"
+    "port_label": "Numero di porta per connessione",
+    "gatewayMode": "Aggiornamenti del gateway",
+    "gatewayPolling": "Interrogazione periodica",
+    "gatewayPush": "Push",
+    "gatewayReadOnly": "Sola lettura",
+    "gatewayReadOnlyHelp": "Blocca i comandi ai dispositivi. In caso di tentativo di scrittura, ripristina l’ultimo valore confermato, se disponibile.",
+    "gatewayAcknowledge": "Conferma ricezione (sperimentale)",
+    "gatewayAcknowledgeHelp": "Conferma i messaggi push ricevuti. La conferma non controlla i dispositivi.",
+    "quality": "Qualità del dato",
+    "lastUpdate": "Ultimo aggiornamento",
+    "lastConfirmed": "Ultima lettura confermata"
 }
