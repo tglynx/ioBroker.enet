@@ -37,7 +37,11 @@ With **Read only** disabled, write a boolean to a switch's `STATE` or a number f
 
 Only one command at a time waits for a gateway reply. If more requests arrive for the same channel, the latest waiting target replaces earlier waiting targets. Dimmer targets for the same channel are spaced at least 150 ms apart. This is intended for absolute values, not pulse sequences.
 
-A command response may contain the previous value. Only a separate device report confirms a reading. Without feedback, the requested state can remain unacknowledged. Check `ack`, `quality` and `lastConfirmed` before using a value as device feedback.
+The debug log shows the channel, response value and round-trip time for each command reply. A reply can contain the previous value. Only a separate device report updates the feedback timestamps.
+
+If no valid report arrives within seven seconds, the adapter marks the channel as `stale` and restores the last confirmed value received since startup. Polling allows at least one configured interval plus three seconds. Without a cached reading, a normal request remains unacknowledged. Check `quality` and `lastConfirmed` as well as `ack` before using a value as live feedback.
+
+**Push-button channels** accepts a comma-separated list of binary channel numbers, for example `19, 21`. Leave it empty for normal switches. On a configured button, write `true` once to press it. A write of `false` only resets the local control. Further presses are ignored while waiting for release. An OFF report releases the button immediately. If no release arrives, the control returns to `false` locally seven seconds after the request or the latest ON report. The fallback sets `quality` to `stale` without changing the feedback timestamps or sending an OFF command. The button state describes the contact. A connected relay can keep the lamp on after release.
 
 After a disconnect or a three-second command timeout the adapter discards pending commands. It does not replay them on reconnect. Queued targets expire after three seconds. A timeout does not establish whether the actuator executed the command. Check the actual state before repeating an action.
 
@@ -48,6 +52,7 @@ After a disconnect or a three-second command timeout the adapter discards pendin
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (tglynx) Add optional push-button channels and recover from missing Mobile Gate feedback.
 * (tglynx) Reuse Mobile Gate connections for commands, combine rapid dimmer requests and handle missing replies.
 * (tglynx) Add optional Mobile Gate push updates, read-only mode and per-channel feedback diagnostics.
 * (tglynx) Add a Mobile Gate subscription client and loopback tests.

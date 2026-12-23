@@ -262,12 +262,14 @@ describe('Adapter lifecycle and connection modes', () => {
         poll.callback();
         channelUpdates.emit('17', null, { NUMBER: '17', STATE: 'ON', VALUE: '1' });
         channelUpdates.emit('16', null, { NUMBER: 16, STATE: 'ON', VALUE: '63' });
+        await tick();
         assert.deepEqual(states.get('channel17.STATE'), { val: true, ack: true });
         assert.deepEqual(states.get('channel16.LEVEL'), { val: 63, ack: true });
         assert.equal(states.has('channel17.LEVEL'), false);
         assert.equal(states.has('channel16.STATE'), false);
         channelUpdates.emit('17', null, { NUMBER: 17, STATE: 'OFF' });
         channelUpdates.emit('16', null, { NUMBER: '16', VALUE: 0 });
+        await tick();
         assert.deepEqual(states.get('channel17.STATE'), { val: false, ack: true });
         assert.deepEqual(states.get('channel16.LEVEL'), { val: 0, ack: true });
         assert.equal(commands.length, 2);
@@ -704,6 +706,7 @@ describe('Mobile Gate startup and configuration', function () {
         assert.equal(native.gatewayMode, 'polling');
         assert.equal(native.gatewayAcknowledge, false);
         assert.equal(native.gatewayReadOnly, false);
+        assert.equal(native.gatewayButtons, '');
         assert.deepEqual(
             items.gatewayMode.options.map(option => option.value),
             ['polling', 'push'],
@@ -715,6 +718,8 @@ describe('Mobile Gate startup and configuration', function () {
             items.gatewayReadOnly.help,
             items.gatewayAcknowledge.label,
             items.gatewayAcknowledge.help,
+            items.gatewayButtons.label,
+            items.gatewayButtons.help,
             'quality',
             'lastUpdate',
             'lastConfirmed',
@@ -724,6 +729,147 @@ describe('Mobile Gate startup and configuration', function () {
             for (const key of keys) {
                 assert.ok(labels[key]?.trim(), `${lang} ${key}`);
             }
+        }
+    });
+});
+describe('Mobile Gate feedback after writes', function () {
+    function create(buttons = '', readOnly = false) {
+        const states = new Map(),
+            sent = [],
+            warnings = [];
+        const set = (id, val, ack) => states.set(id, { val, ack });
+        const adapter = {
+            config: { gatewayButtons: buttons, gatewayReadOnly: readOnly },
+            log: { warn: m => warnings.push(m), debug() {}, error: assert.fail },
+            setObjectNotExistsAsync: async () => {},
+            setState: set,
+            setStateChanged: set,
+            setStateChangedAsync: async (id, val, ack) => set(id, val, ack),
+        };
+        const monitor = new GatewayMonitor(
+            adapter,
+            () => ({
+                client: Object.assign(new EventEmitter(), { destroy() {} }),
+                setValue(id, value, long, callback) {
+                    sent.push([id, value, long]);
+                    callback(null, { NUMBER: String(id), STATE: '0' });
+                },
+            }),
+            70,
+        );
+        const command = val => {
+            set('channel19.STATE', val, false);
+            monitor.command('channel19.STATE', val);
+        };
+        const report = STATE => monitor.pollReading(19, { NUMBER: '19', STATE });
+        return { monitor, states, sent, command, report, warnings };
+    }
+    const items = [
+        { NUMBER: 19, TYPE: 'Binaer' },
+        { NUMBER: 16, TYPE: 'Dimmer' },
+    ];
+    it('sends one press, absorbs repeats and uses real release feedback', async () => {
+        const { monitor, states, sent, command, report, warnings } = create(' 19,19, 16, abc, 50');
+        try {
+            await monitor.configure(items);
+            assert.equal(warnings.length, 3);
+            report('OFF');
+            await tick();
+            command(true);
+            command(true);
+            assert.deepEqual(sent, [[19, true, false]]);
+            assert.deepEqual(states.get('channel19.STATE'), { val: true, ack: false });
+            report('ON');
+            await tick();
+            assert.deepEqual(states.get('channel19.STATE'), { val: true, ack: true });
+            report('OFF');
+            await sleep(120);
+            assert.deepEqual(states.get('channel19.STATE'), { val: false, ack: true });
+            assert.equal(states.get('channel19.quality').val, 'confirmed');
+            command(false);
+            await tick();
+            assert.deepEqual(states.get('channel19.STATE'), { val: false, ack: true });
+            assert.deepEqual(sent, [[19, true, false]]);
+            command(true);
+            assert.equal(sent.length, 2);
+        } finally {
+            monitor.stop();
+        }
+    });
+    for (const withOn of [false, true]) {
+        it(`releases locally without OFF, real ON = ${withOn}, without inventing timestamps`, async () => {
+            const { monitor, states, sent, command, report } = create('19');
+            try {
+                await monitor.configure(items);
+                report('OFF');
+                await tick();
+                command(true);
+                if (withOn) {
+                    report('ON');
+                }
+                const before = states.get('channel19.lastConfirmed');
+                await sleep(120);
+                assert.deepEqual(states.get('channel19.STATE'), { val: false, ack: true });
+                assert.equal(states.get('channel19.quality').val, 'stale');
+                assert.deepEqual(states.get('channel19.lastConfirmed'), before);
+                assert.deepEqual(states.get('channel19.lastUpdate'), before);
+                assert.deepEqual(sent, [[19, true, false]]);
+                report('OFF');
+                await tick();
+                assert.equal(states.get('channel19.quality').val, 'confirmed');
+            } finally {
+                monitor.stop();
+            }
+        });
+    }
+    it('restores a cached reading after a missing switch report and accepts late feedback', async () => {
+        const { monitor, states, sent, command, report } = create();
+        try {
+            await monitor.configure(items);
+            report('ON');
+            await tick();
+            const before = states.get('channel19.lastConfirmed');
+            command(false);
+            await sleep(120);
+            assert.deepEqual(states.get('channel19.STATE'), { val: true, ack: true });
+            assert.equal(states.get('channel19.quality').val, 'stale');
+            assert.deepEqual(states.get('channel19.lastConfirmed'), before);
+            report('OFF');
+            await tick();
+            assert.deepEqual(states.get('channel19.STATE'), { val: false, ack: true });
+            assert.equal(states.get('channel19.quality').val, 'confirmed');
+            assert.deepEqual(sent, [[19, false, false]]);
+        } finally {
+            monitor.stop();
+        }
+    });
+    it('never fabricates an initial switch value or runs timers after stop', async () => {
+        const { monitor, states, command } = create();
+        await monitor.configure(items);
+        command(true);
+        await sleep(120);
+        assert.deepEqual(states.get('channel19.STATE'), { val: true, ack: false });
+        assert.equal(states.has('channel19.lastConfirmed'), false);
+        monitor.stop();
+        const b = create('19');
+        await b.monitor.configure(items);
+        b.command(true);
+        b.monitor.stop();
+        await sleep(120);
+        assert.deepEqual(b.states.get('channel19.STATE'), { val: true, ack: false });
+    });
+    it('keeps read-only feedback intact even for configured buttons', async () => {
+        const { monitor, states, sent, command, report } = create('19', true);
+        try {
+            await monitor.configure(items);
+            report('ON');
+            command(false);
+            await sleep(120);
+            assert.deepEqual(states.get('channel19.STATE'), { val: true, ack: true });
+            assert.equal(states.get('channel19.quality').val, 'confirmed');
+            assert.deepEqual(sent, []);
+        } finally {
+            monitor.stop();
         }
     });
 });

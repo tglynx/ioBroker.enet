@@ -19,6 +19,8 @@
     "gatewayPush": "Push",
     "gatewayReadOnly": "Solo lectura",
     "gatewayReadOnlyHelp": "Bloquear los comandos a los dispositivos. Al intentar escribir, se restaura el último valor confirmado si está disponible.",
+    "gatewayButtons": "Canales de pulsadores",
+    "gatewayButtonsHelp": "Separa los canales binarios con comas, p. ej. 19, 21. Solo true envía una pulsación. Si no se detecta la liberación, el valor se restablece localmente tras 7 segundos.",
     "gatewayAcknowledge": "Confirmar recepción (experimental)",
     "gatewayAcknowledgeHelp": "Confirmar la recepción de mensajes push. La confirmación no controla dispositivos.",
     "quality": "Calidad de la lectura",

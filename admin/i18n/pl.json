@@ -19,6 +19,8 @@
     "gatewayPush": "Push",
     "gatewayReadOnly": "Tylko odczyt",
     "gatewayReadOnlyHelp": "Blokuj polecenia wysyłane do urządzeń. Przy próbie zapisu przywróć ostatnią potwierdzoną wartość, jeśli jest dostępna.",
+    "gatewayButtons": "Kanały przycisków",
+    "gatewayButtonsHelp": "Oddziel kanały binarne przecinkami, np. 19, 21. Tylko true wysyła naciśnięcie. Bez informacji o zwolnieniu przycisku wartość jest resetowana lokalnie po 7 sekundach.",
     "gatewayAcknowledge": "Potwierdzaj odbiór (eksperymentalne)",
     "gatewayAcknowledgeHelp": "Potwierdzaj odbiór wiadomości push. Potwierdzenie nie steruje urządzeniami.",
     "quality": "Jakość odczytu",

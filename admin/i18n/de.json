@@ -19,6 +19,8 @@
     "gatewayPush": "Push",
     "gatewayReadOnly": "Nur lesen",
     "gatewayReadOnlyHelp": "Keine Gerätebefehle senden. Bei Schreibversuchen wird der letzte bestätigte Wert wiederhergestellt, sofern vorhanden.",
+    "gatewayButtons": "Tasterkanäle",
+    "gatewayButtonsHelp": "Binärkanäle durch Komma trennen, z. B. 19, 21. Nur true sendet einen Tastendruck. Fehlt die Rückmeldung zum Loslassen, wird der Wert nach 7 Sekunden lokal zurückgesetzt.",
     "gatewayAcknowledge": "Empfang bestätigen (experimentell)",
     "gatewayAcknowledgeHelp": "Quittiert eingehende Push-Meldungen. Die Quittung steuert keine Geräte.",
     "quality": "Qualität der Rückmeldung",

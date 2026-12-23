@@ -84,6 +84,7 @@ describe('Mobile Gate commands over loopback', function () {
         const dim = once(gate, 'request');
         peer.send(response('17', 'OFF'));
         const [, zero] = await dim;
+        assert.match(replies[0], /ITEM_VALUE_RES channel 17, STATE="OFF", [0-9]+ ms/);
         assert.deepEqual(zero.VALUES, [{ NUMBER: 16, STATE: 'VALUE_DIMM', VALUE: 0 }]);
         assert.equal(session.reading(17).lastValue, true);
         const blind = once(gate, 'request');

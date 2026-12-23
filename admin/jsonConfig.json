@@ -94,6 +94,15 @@
       "xs": 12,
       "md": 4
     },
+    "gatewayButtons": {
+      "type": "text",
+      "label": "gatewayButtons",
+      "help": "gatewayButtonsHelp",
+      "default": "",
+      "hidden": "data.devicetype !== 'Gateway' || data.gatewayReadOnly",
+      "xs": 12,
+      "md": 6
+    },
     "interval": {
       "newLine": true,
       "type": "number",

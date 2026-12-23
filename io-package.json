@@ -158,6 +158,7 @@
     "gatewayMode": "polling",
     "gatewayReadOnly": false,
     "gatewayAcknowledge": false,
+    "gatewayButtons": "",
     "sync_roomsandscenes": false
   },
   "protectedNative": [

@@ -19,6 +19,8 @@
     "gatewayPush": "推送",
     "gatewayReadOnly": "只读",
     "gatewayReadOnlyHelp": "不向设备发送控制命令。尝试写入时，如有已确认的值，则恢复最近一次确认的值。",
+    "gatewayButtons": "点动按钮通道",
+    "gatewayButtonsHelp": "用英文逗号分隔二进制通道，例如 19, 21。只有 true 会发送按下指令。如果没有收到松开反馈，数值将在 7 秒后在本地复位。",
     "gatewayAcknowledge": "确认接收（实验性）",
     "gatewayAcknowledgeHelp": "确认收到推送消息，不会控制设备。",
     "quality": "读数质量",

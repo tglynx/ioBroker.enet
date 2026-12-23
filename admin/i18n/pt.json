@@ -19,6 +19,8 @@
     "gatewayPush": "Push",
     "gatewayReadOnly": "Somente leitura",
     "gatewayReadOnlyHelp": "Bloquear comandos aos dispositivos. Em caso de tentativa de escrita, restaurar o último valor confirmado, se disponível.",
+    "gatewayButtons": "Canais de botões de pressão",
+    "gatewayButtonsHelp": "Separe os canais binários com vírgulas, por exemplo 19, 21. Apenas true envia um toque. Sem confirmação de que o botão foi solto, o valor é reposto localmente após 7 segundos.",
     "gatewayAcknowledge": "Confirmar recebimento (experimental)",
     "gatewayAcknowledgeHelp": "Confirmar as mensagens push recebidas. A confirmação não controla os dispositivos.",
     "quality": "Qualidade da leitura",

@@ -19,6 +19,8 @@
     "gatewayPush": "Push",
     "gatewayReadOnly": "Lecture seule",
     "gatewayReadOnlyHelp": "Bloquer les commandes aux appareils. En cas de tentative d’écriture, rétablir la dernière valeur confirmée si elle est disponible.",
+    "gatewayButtons": "Canaux de boutons-poussoirs",
+    "gatewayButtonsHelp": "Séparez les canaux binaires par des virgules, par ex. 19, 21. Seul true envoie un appui. Sans retour de relâchement, la valeur est réinitialisée localement après 7 secondes.",
     "gatewayAcknowledge": "Accusés de réception (expérimental)",
     "gatewayAcknowledgeHelp": "Accuser réception des messages push. Cela ne commande aucun appareil.",
     "quality": "Qualité de la mesure",

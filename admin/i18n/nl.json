@@ -19,6 +19,8 @@
     "gatewayPush": "Push",
     "gatewayReadOnly": "Alleen lezen",
     "gatewayReadOnlyHelp": "Blokkeer opdrachten aan apparaten. Herstel bij een schrijfpoging de laatst bevestigde waarde als die beschikbaar is.",
+    "gatewayButtons": "Drukknopkanalen",
+    "gatewayButtonsHelp": "Scheid binaire kanalen met komma’s, bijv. 19, 21. Alleen true verstuurt een druk op de knop. Zonder melding van loslaten wordt de waarde na 7 seconden lokaal gereset.",
     "gatewayAcknowledge": "Ontvangst bevestigen (experimenteel)",
     "gatewayAcknowledgeHelp": "Bevestig ontvangen pushberichten. De bevestiging bedient geen apparaten.",
     "quality": "Kwaliteit van de meting",
