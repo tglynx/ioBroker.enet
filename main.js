@@ -159,6 +159,9 @@ function startAdapter(options) {
             eNetType = adapter.config.devicetype;
             if (eNetType == 'Gateway') {
                 gatewayMonitor = new GatewayMonitor(adapter, eNet.gateway);
+                gatewayMonitor.initDiagnostics().catch(error => {
+                    adapter.log.warn(`Cannot initialize gateway diagnostics: ${error.message}`);
+                });
                 adapter.log.info(
                     `Running eNet Adapter Version ${adapter.version} (${VIntern}), Configured eNet Gateway: ${adapter.config.ip}`,
                 );

@@ -39,6 +39,14 @@ The existing `channelN.STATE` and `channelN.LEVEL` IDs are preserved. Each monit
 
 Times are Unix milliseconds. Unknown or missing feedback preserves the last valid value and confirmation time. A quiet push channel can stay confirmed indefinitely. Check the timestamps if your automation requires recent feedback.
 
+Three read-only diagnostics are reset each time the instance starts in Gateway mode. They use existing traffic.
+
+| Data point | Meaning |
+| --- | --- |
+| `info.gatewayPushChannels` | JSON array of channel numbers accepted for the current push subscription. Empty while offline or polling. Compare with `eNet.subscribeable_channels` to identify channels that were requested but not accepted. |
+| `info.gatewayPushReconnects` | Successful push subscriptions after the first one since startup. Failed attempts and polling cycles do not count. |
+| `info.gatewayLastFeedback` | Local time of the last valid actuator report across all channels in Unix milliseconds, or zero before the first report. Command replies, invalid reports and local corrections do not advance it. |
+
 ### Sending Mobile Gate commands
 
 With **Read only** disabled, write a boolean to a switch's `STATE` or a number from 0 to 100 to a dimmer's or blind's `LEVEL`. The adapter uses the actuator type from the gateway project and ignores writes to unknown actuators. Push sends commands over the subscribed connection for accepted channels. Polling uses a separate command connection and releases it after 500 ms of inactivity.
@@ -49,7 +57,7 @@ The debug log shows the channel, response value and round-trip time for each com
 
 If no valid report arrives within seven seconds, the adapter marks the channel as `stale` and restores the last confirmed value received since startup. Polling allows at least one configured interval plus three seconds. Without a cached reading, a normal request remains unacknowledged. Check `quality` and `lastConfirmed` as well as `ack` before using a value as live feedback.
 
-**Push-button channels** accepts a comma-separated list of binary channel numbers, for example `19, 21`. Leave it empty for normal switches. On a configured button, write `true` once to press it. A write of `false` only resets the local control. Further presses are ignored while waiting for release. An OFF report releases the button immediately. If no release arrives, the control returns to `false` locally seven seconds after the request or the latest ON report. The fallback sets `quality` to `stale` without changing the feedback timestamps or sending an OFF command. The button state describes the contact. A connected relay can keep the lamp on after release.
+**Push-button channels** accepts a comma-separated list of binary channel numbers, for example `19, 21`. This list is optional. Every binary channel follows an OFF report even if the list is empty. A timed switch and a button can produce the same short ON/OFF sequence, so the adapter only applies the following safeguards to listed channels. On a configured button, write `true` once to press it. A write of `false` only resets the local control. Further presses are ignored while waiting for release. An OFF report releases the button immediately. If no release arrives, the control returns to `false` locally seven seconds after the request or the latest ON report. The fallback sets `quality` to `stale` without changing the feedback timestamps or sending an OFF command. The button state describes the contact. A connected relay can keep the lamp on after release.
 
 After a disconnect or a three-second command timeout the adapter discards pending commands. It does not replay them on reconnect. Queued targets expire after three seconds. A timeout does not establish whether the actuator executed the command. Check the actual state before repeating an action.
 
@@ -60,6 +68,7 @@ After a disconnect or a three-second command timeout the adapter discards pendin
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (tglynx) Show active push channels, successful reconnections and the last valid Mobile Gate report.
 * (tglynx) Find Mobile Gates on demand and expose firmware, hardware and protocol information.
 * (tglynx) Add optional push-button channels and recover from missing Mobile Gate feedback.
 * (tglynx) Reuse Mobile Gate connections for commands, combine rapid dimmer requests and handle missing replies.

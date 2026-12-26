@@ -458,6 +458,9 @@ describe('Mobile Gate monitoring in the adapter', function () {
         const timestamp = states.get('channel16.lastConfirmed').val;
         assert.ok(Number.isInteger(timestamp));
         assert.equal(timestamp, states.get('channel16.lastUpdate').val);
+        assert.equal(states.get('info.gatewayLastFeedback').val, timestamp);
+        assert.equal(states.get('info.gatewayPushChannels').val, '[]');
+        assert.equal(states.get('info.gatewayPushReconnects').val, 0);
         assert.equal(objects.get('channel16.lastConfirmed').common.write, false);
         assert.equal(Object.keys(objects.get('channel16.quality').common.name).length, 11);
         options.unload(() => {});
@@ -632,6 +635,10 @@ describe('Mobile Gate monitoring in the adapter', function () {
                 await waitFor(() => value('channel16.quality') === 'confirmed' && value('channel17.STATE') === false);
                 assert.equal(value('info.connection'), true);
                 assert.equal(value('channel16.LEVEL'), 86);
+                assert.equal(value('info.gatewayPushChannels'), '[16,17]');
+                assert.equal(value('info.gatewayPushReconnects'), 0);
+                const feedback = value('info.gatewayLastFeedback');
+                assert.equal(feedback, value('channel17.lastConfirmed'));
                 const confirmed = value('channel16.lastConfirmed');
                 states.set('channel17.STATE', { val: true, ack: false });
                 options.stateChange('enet.0.channel17.STATE', { val: true, ack: false });
@@ -658,6 +665,7 @@ describe('Mobile Gate monitoring in the adapter', function () {
                     gate.frames.map(x => x.message.CMD),
                     ['ITEM_VALUE_SIGN_IN_REQ', ...(acknowledge ? ['ITEM_VALUE_RES', 'ITEM_VALUE_RES'] : [])],
                 );
+                assert.equal(value('info.gatewayLastFeedback'), feedback);
                 const rejoin = once(gate, 'request');
                 peer.socket.destroy();
                 const [next, sub] = await rejoin;
@@ -669,8 +677,15 @@ describe('Mobile Gate monitoring in the adapter', function () {
                 await tick();
                 assert.deepEqual(states.get('channel17.STATE'), { val: false, ack: true });
                 assert.equal(value('channel17.quality'), 'stale');
-                next.accept(sub.ITEMS);
+                assert.equal(value('info.gatewayPushChannels'), '[]');
+                assert.equal(value('info.gatewayPushReconnects'), 0);
+                assert.equal(value('info.gatewayLastFeedback'), feedback);
+                assert.deepEqual(sub.ITEMS.map(Number), [16, 17]);
+                next.accept([17, 17, 39]);
                 await waitFor(() => value('info.connection'));
+                assert.equal(value('info.gatewayPushChannels'), '[17]');
+                assert.equal(value('info.gatewayPushReconnects'), 1);
+                assert.equal(value('info.gatewayLastFeedback'), feedback);
                 assert.equal(value('channel16.quality'), 'stale');
                 gate.publish([{ NUMBER: 17, STATE: 'ON' }], '13');
                 await waitFor(() => value('channel17.STATE') === true);
@@ -681,6 +696,7 @@ describe('Mobile Gate monitoring in the adapter', function () {
                 await gate.close();
             }
             assert.equal(value('info.connection'), false);
+            assert.equal(value('info.gatewayPushChannels'), '[]');
             assert.equal(value('channel17.quality'), 'stale');
         });
     }
@@ -689,6 +705,45 @@ describe('Mobile Gate monitoring in the adapter', function () {
 describe('Mobile Gate startup and configuration', function () {
     this.timeout(5000);
 
+    it('resets gateway diagnostics without a configured address and preserves custom names', async () => {
+        const { options, states, objects, commands } = fixture('Gateway', {}, null, {
+            objects: { 'info.gatewayPushChannels': { common: { name: 'Custom' } } },
+            states: {
+                'info.gatewayPushChannels': { val: '[19]', ack: true },
+                'info.gatewayPushReconnects': { val: 4, ack: true },
+                'info.gatewayLastFeedback': { val: 123, ack: true },
+            },
+        });
+        await tick();
+        assert.equal(objects.get('info.gatewayPushChannels').common.name, 'Custom');
+        assert.equal(objects.get('info.gatewayLastFeedback').common.role, 'date');
+        assert.equal(objects.get('info.gatewayPushReconnects').common.write, false);
+        assert.deepEqual(states.get('info.gatewayPushChannels'), { val: '[]', ack: true });
+        assert.deepEqual(states.get('info.gatewayPushReconnects'), { val: 0, ack: true });
+        assert.deepEqual(states.get('info.gatewayLastFeedback'), { val: 0, ack: true });
+        assert.deepEqual(commands, []);
+        options.unload(() => {});
+        const server = fixture('Server');
+        await tick();
+        assert.equal(server.objects.has('info.gatewayPushChannels'), false);
+        server.options.unload(() => {});
+    });
+    it('uses the latest feedback when diagnostic objects are slow to initialize', async () => {
+        const values = new Map();
+        const monitor = new GatewayMonitor({
+            config: {},
+            setState() {},
+            setObjectNotExistsAsync: async () => {},
+            setStateChanged: (id, value) => values.set(id, value),
+            setStateChangedAsync: async () => {},
+        });
+        const ready = monitor.initDiagnostics();
+        monitor.publishValue('channel19.STATE', true, 123);
+        assert.equal(values.size, 0);
+        await ready;
+        assert.equal(values.get('info.gatewayLastFeedback'), 123);
+        monitor.stop();
+    });
     it('retries failed discovery without polling and cancels retries on unload', async () => {
         const { options, commands, polls, states } = fixture('Gateway', {
             ip: 'gateway.invalid',
@@ -739,6 +794,9 @@ describe('Mobile Gate startup and configuration', function () {
             'quality',
             'lastUpdate',
             'lastConfirmed',
+            'gatewayPushChannels',
+            'gatewayPushReconnects',
+            'gatewayLastFeedback',
         ];
         for (const lang of ['en', 'de', 'ru', 'pt', 'nl', 'fr', 'it', 'es', 'pl', 'uk', 'zh-cn']) {
             const labels = require(`../../admin/i18n/${lang}.json`);
@@ -784,6 +842,28 @@ describe('Mobile Gate feedback after writes', function () {
         { NUMBER: 19, TYPE: 'Binaer' },
         { NUMBER: 16, TYPE: 'Dimmer' },
     ];
+    it('follows OFF on unlisted binary channels without inferring a button from short pulses', async () => {
+        const { monitor, states, sent, command, report } = create();
+        try {
+            await monitor.configure(items);
+            for (let i = 0; i < 3; i++) {
+                report('ON');
+                await tick();
+                assert.deepEqual(states.get('channel19.STATE'), { val: true, ack: true });
+                report('OFF');
+                await tick();
+                assert.deepEqual(states.get('channel19.STATE'), { val: false, ack: true });
+            }
+            report('ON');
+            await sleep(120);
+            assert.deepEqual(states.get('channel19.STATE'), { val: true, ack: true });
+            assert.equal(states.get('channel19.quality').val, 'confirmed');
+            command(false);
+            assert.deepEqual(sent, [[19, false, false]]);
+        } finally {
+            monitor.stop();
+        }
+    });
     it('sends one press, absorbs repeats and uses real release feedback', async () => {
         const { monitor, states, sent, command, report, warnings } = create(' 19,19, 16, abc, 50');
         try {
