@@ -13,6 +13,14 @@ Jung/Gira eNet Smarthome Adapter for [ioBroker smart home system](https://www.io
 
 Control Jung/Gira eNet smarthome devices using the Jung/Gira eNet Mobile Gate Wireless IP gateway (https://www.gira.com/en_GB/gebaeudetechnik/systeme/enet/enet-produkte/bediengeraete/enet-mobile-gate.html) or the Jung/Gira eNet Smart Home Server.
 
+## Finding a Mobile Gate
+
+With a running instance in Gateway mode, choose **Find Mobile Gates** in the instance settings. This starts one three-second IPv4 search on the local network. The instance can start with an empty IP field. **Find Mobile Gates** lists addresses without editing the form. When the field is empty, **Find and fill IP** can insert a single result into the form. With multiple results, enter the desired address manually. Review the IP and save to apply it. Discovery never saves the settings or sends device commands. The log shows when discovery starts and how many gateways were found. Debug logging includes the sender address and response lengths. You can still enter a hostname or IP address directly if broadcasts are unavailable, for example on a routed or isolated Docker network. The search uses UDP port 2906 locally and sends two broadcasts to port 3112.
+
+Mobile Gate connections use TCP port 9050. The settings show this fixed port even when the IP field is empty. The editable port is reserved for the eNet Smart Home Server and retains its value when switching modes.
+
+The existing gateway version request populates three read-only text states, `info.gatewayFirmware`, `info.gatewayHardware` and `info.gatewayProtocol`. An empty value indicates a missing version field. These states describe the last version request. Check `info.connection` for connectivity.
+
 ## Mobile Gate feedback
 
 **Polling** is the default for new and existing instances. The adapter requests feedback at the configured interval and skips a cycle if the previous request is still open.
@@ -52,6 +60,7 @@ After a disconnect or a three-second command timeout the adapter discards pendin
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (tglynx) Find Mobile Gates on demand and expose firmware, hardware and protocol information.
 * (tglynx) Add optional push-button channels and recover from missing Mobile Gate feedback.
 * (tglynx) Reuse Mobile Gate connections for commands, combine rapid dimmer requests and handle missing replies.
 * (tglynx) Add optional Mobile Gate push updates, read-only mode and per-channel feedback diagnostics.

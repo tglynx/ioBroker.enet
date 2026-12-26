@@ -55,8 +55,51 @@ const HTTPRequest = (function () {
 
 function startAdapter(options) {
     options = options || {};
+    let search;
+    let closing = false;
     Object.assign(options, {
         name: 'enet',
+        message: function (obj) {
+            if (obj?.command !== 'discoverGateways' || !obj.callback || !obj.from || closing) {
+                return;
+            }
+            const respond = answer => adapter.sendTo(obj.from, obj.command, answer, obj.callback);
+            if (adapter.config.devicetype !== 'Gateway') {
+                respond({ error: 'gatewayOnly' });
+                return;
+            }
+            if (search) {
+                respond({ error: 'searchBusy' });
+                return;
+            }
+            const finish = (error, gateways) => {
+                search = undefined;
+                if (closing) {
+                    return;
+                }
+                if (error) {
+                    adapter.log.warn(`Mobile Gate discovery failed: ${error.message}`);
+                    respond({ error: 'searchFailed' });
+                    return;
+                }
+                const addresses = gateways.map(gateway => gateway.host).sort();
+                adapter.log.info(`Mobile Gate discovery completed: ${addresses.length} gateway(s) found`);
+                if (!addresses.length) {
+                    respond({ result: 'none' });
+                } else if (addresses.length === 1 && obj.message?.fillIp === true) {
+                    respond({ result: 'filled', args: addresses, native: { ip: addresses[0] } });
+                } else {
+                    respond({ result: 'found', args: [addresses.join(', ')] });
+                }
+            };
+            try {
+                search = new eNet.discover();
+                adapter.log.info('Mobile Gate discovery started');
+                search.discover(finish, message => adapter.log.debug(message));
+            } catch (error) {
+                finish(error, []);
+            }
+        },
         stateChange: function (id, state) {
             eNetType = adapter.config.devicetype;
             if (eNetType == 'Gateway') {
@@ -96,6 +139,8 @@ function startAdapter(options) {
             }
         },
         unload: function (callback) {
+            closing = true;
+            search?.stop();
             gatewayMonitor?.stop();
             activePoll?.client?.destroy();
             activePoll = undefined;
@@ -1951,13 +1996,20 @@ async function setupGatewayDevices(ParsedJSON) {
     const gw = eNet.gateway({ host: adapter.config.ip });
     gw.connect();
     gw.getVersion(function (err, res) {
+        gw.disconnect();
+        if (gatewayMonitor.stopped) {
+            return;
+        }
+        gatewayMonitor.publishVersion(err ? undefined : res).catch(error => {
+            adapter.log.warn(`Cannot update gateway diagnostics: ${error.message}`);
+        });
         if (err) {
             adapter.log.error(`setupGatewayDevices: Error getting eNet Gateway version: ${err}`);
         } else {
             if (!gatewayMonitor.push && !gatewayMonitor.stopped) {
                 adapter.setState('info.connection', true, true);
             }
-            const ParsedJSON = JSON.parse(JSON.stringify(res));
+            const ParsedJSON = res;
             if (ParsedJSON) {
                 adapter.log.info(
                     `ioBroker Jung/Gira eNet Adapter Version ${adapter.version}. Connected to eNet Gateway on ${
@@ -1968,7 +2020,6 @@ async function setupGatewayDevices(ParsedJSON) {
                 );
             }
         }
-        gw.disconnect();
     });
 
     if (ParsedJSON) {

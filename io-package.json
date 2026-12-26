@@ -141,6 +141,7 @@
     "loglevel": "info",
     "type": "iot-systems",
     "compact": true,
+    "messagebox": true,
     "connectionType": "local",
     "dataSource": "poll",
     "adminUI": {

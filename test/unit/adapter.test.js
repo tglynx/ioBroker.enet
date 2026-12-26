@@ -20,6 +20,17 @@ const proxyquire = require('proxyquire').noCallThru();
  * @param {typeof GatewayMonitor} [Monitor] Monitor implementation.
  */
 function fixture(devicetype, config = {}, project = null, existing = {}, Monitor = GatewayMonitor) {
+    const answers = [],
+        searches = [];
+    class Discovery {
+        stopped = false;
+        discover(done) {
+            searches.push({ done, owner: this });
+        }
+        stop() {
+            this.stopped = true;
+        }
+    }
     const requests = [];
     const commands = [];
     const states = new Map(Object.entries(existing.states || {}));
@@ -63,7 +74,7 @@ function fixture(devicetype, config = {}, project = null, existing = {}, Monitor
             }
         },
         getVersion(callback) {
-            callback(null, { PROTOCOL: '0.03' });
+            callback(null, { PROTOCOL: '0.03', FIRMWARE: '0.91', HARDWARE: 73355700 });
         },
         client: Object.assign(new EventEmitter(), { destroyed: false, destroy: () => channelUpdates.emit('close') }),
         setValue(channel, value, long, callback) {
@@ -91,6 +102,9 @@ function fixture(devicetype, config = {}, project = null, existing = {}, Monitor
                     errors.push(message);
                 },
             };
+        }
+        sendTo(...args) {
+            answers.push(args);
         }
         subscribeStates(pattern) {
             subscriptions.push(pattern);
@@ -132,7 +146,7 @@ function fixture(devicetype, config = {}, project = null, existing = {}, Monitor
     const start = proxyquire('../../main', {
         './lib/gateway-monitor': Monitor,
         '@iobroker/adapter-core': { Adapter },
-        [path.resolve(__dirname, '../../lib/enet')]: { gateway: () => gateway },
+        [path.resolve(__dirname, '../../lib/enet')]: { gateway: () => gateway, discover: Discovery },
         http: transport('http'),
         https: transport('https'),
     });
@@ -150,6 +164,8 @@ function fixture(devicetype, config = {}, project = null, existing = {}, Monitor
     }
     return {
         options,
+        answers,
+        searches,
         states,
         subscriptions,
         commands,
@@ -870,6 +886,131 @@ describe('Mobile Gate feedback after writes', function () {
             assert.deepEqual(sent, []);
         } finally {
             monitor.stop();
+        }
+    });
+});
+
+describe('Gateway discovery in Admin', () => {
+    const request = { from: 'system.adapter.admin.0', command: 'discoverGateways', callback: { id: 123 } };
+    it('only searches on demand, lists IPs without applying them and stops on unload', () => {
+        const { options, answers, searches, commands } = fixture('Gateway');
+        options.message({ ...request, callback: null });
+        options.message({ ...request, command: 'other' });
+        assert.equal(searches.length, 0);
+        options.message(request);
+        options.message(request);
+        assert.equal(searches.length, 1);
+        assert.equal(answers[0][2].error, 'searchBusy');
+        searches[0].done(null, [{ host: '192.0.2.3', name: 'ignored' }, { host: '192.0.2.2' }]);
+        assert.deepEqual(answers[1], [
+            request.from,
+            request.command,
+            { result: 'found', args: ['192.0.2.2, 192.0.2.3'] },
+            request.callback,
+        ]);
+        options.message(request);
+        searches[1].done(null, []);
+        assert.deepEqual(answers[2][2], { result: 'none' });
+        options.message(request);
+        searches[2].done(new Error('bind failed'), []);
+        assert.equal(answers[3][2].error, 'searchFailed');
+        options.message(request);
+        options.unload(() => {});
+        assert.equal(searches[3].owner.stopped, true);
+        searches[3].done(null, []);
+        assert.equal(answers.length, 4);
+        assert.deepEqual(commands, []);
+    });
+    it('only prefills the form for one discovery when explicitly requested', () => {
+        const { options, answers, searches, commands } = fixture('Gateway');
+        const fill = { ...request, message: { fillIp: true } };
+        options.message(request);
+        searches[0].done(null, [{ host: '192.0.2.11' }]);
+        assert.deepEqual(answers[0][2], { result: 'found', args: ['192.0.2.11'] });
+        options.message(fill);
+        searches[1].done(null, [{ host: '192.0.2.11' }]);
+        assert.deepEqual(answers[1][2], { result: 'filled', args: ['192.0.2.11'], native: { ip: '192.0.2.11' } });
+        options.message(fill);
+        searches[2].done(null, [{ host: '192.0.2.11' }, { host: '192.0.2.12' }]);
+        assert.deepEqual(answers[2][2], { result: 'found', args: ['192.0.2.11, 192.0.2.12'] });
+        options.message(fill);
+        searches[3].done(null, []);
+        assert.deepEqual(answers[3][2], { result: 'none' });
+        assert.deepEqual(commands, []);
+        options.unload(() => {});
+    });
+    it('leaves the Smart Home Server alone', () => {
+        const { options, answers, searches } = fixture('Server');
+        options.message(request);
+        assert.equal(answers[0][2].error, 'gatewayOnly');
+        assert.equal(searches.length, 0);
+    });
+    it('publishes the existing gateway version response as read-only metadata', async () => {
+        const { states, objects, options } = fixture('Gateway', { ip: 'gateway.invalid' }, sampleProject(), {
+            objects: { 'info.gatewayHardware': { common: { name: 'Custom' } } },
+        });
+        await tick();
+        assert.deepEqual(states.get('info.gatewayProtocol'), { val: '0.03', ack: true });
+        assert.equal(states.get('info.gatewayFirmware').val, '0.91');
+        assert.equal(states.get('info.gatewayHardware').val, '73355700');
+        assert.equal(objects.get('info.gatewayHardware').common.name, 'Custom');
+        assert.equal(objects.get('info.gatewayProtocol').common.write, false);
+        assert.equal(Object.keys(objects.get('info.gatewayFirmware').common.name).length, 11);
+        options.unload(() => {});
+    });
+    it('keeps the gateway row stable and the server port independent of discovery', () => {
+        const { items } = require('../../admin/jsonConfig.json');
+        const fields = [items.ip, items._gatewayPort, items._discoverGateways, items._discoverAndFill];
+        assert.equal(items._gatewayPort.type, 'pattern');
+        assert.equal(items._gatewayPort.pattern, '9050');
+        assert.equal(items.connection_port.type, 'number');
+        assert.equal(items.connection_port.hidden, "data.devicetype === 'Gateway'");
+        assert.equal(items._discoverAndFill.disabled, '!!data.ip || !_alive');
+        for (const item of fields.slice(1)) {
+            assert.equal(Reflect.get(item, 'hidden'), "data.devicetype !== 'Gateway'");
+        }
+        for (const size of ['md', 'lg', 'xl']) {
+            assert.equal(
+                fields.reduce((total, item) => total + item[size], 0),
+                12,
+            );
+        }
+        assert.deepEqual(
+            fields.map(item => item.sm),
+            [6, 6, 6, 6],
+        );
+        assert.deepEqual(
+            fields.map(item => item.xs),
+            [12, 12, 12, 12],
+        );
+    });
+
+    it('enables the messagebox and translates all new labels', () => {
+        assert.equal(require('../../io-package.json').common.messagebox, true);
+        const b = require('../../admin/jsonConfig.json').items._discoverGateways;
+        assert.equal(b.command, request.command);
+        const { _discoverAndFill: fill, _gatewayStoppedHint: hint } = require('../../admin/jsonConfig.json').items;
+        assert.equal(fill.useNative, true);
+        assert.equal(fill.data.fillIp, true);
+        assert.equal(fill.command, request.command);
+        assert.match(fill.disabled, /data[.]ip/);
+        assert.match(hint.hidden, /_alive/);
+        for (const lang of ['en', 'de', 'fr', 'it', 'pt', 'es', 'ru', 'nl', 'pl', 'uk', 'zh-cn']) {
+            const entries = require(`../../admin/i18n/${lang}.json`);
+            for (const k of [
+                b.label,
+                fill.label,
+                fill.result.filled,
+                hint.text,
+                ...Object.values(b.result),
+                ...Object.values(b.error),
+                'gatewayProtocol',
+                'gatewayFirmware',
+                'gatewayHardware',
+            ]) {
+                assert.ok(entries[k]?.trim(), k);
+            }
+            assert.match(entries[b.result.found], /%s/);
         }
     });
 });
