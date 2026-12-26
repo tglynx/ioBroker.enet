@@ -61,6 +61,12 @@ If no valid report arrives within seven seconds, the adapter marks the channel a
 
 After a disconnect or a three-second command timeout the adapter discards pending commands. It does not replay them on reconnect. Queued targets expire after three seconds. A timeout does not establish whether the actuator executed the command. Check the actual state before repeating an action.
 
+## Testing
+
+Run `npm ci` and `npm test` for the unit and package checks. Run `npm run test:integration` separately to start an isolated ioBroker test controller. The testing tools can download controller dependencies during setup.
+
+The integration tests use a simulated Mobile Gate and an HTTP Smart Home Server on loopback with synthetic data. They cover polling, push, reconnects, write protection, commands, button release, existing state names and values, and server session handling. The discovery test reserves UDP 2906 to exercise the error path without sending a broadcast. Run one suite at a time with TCP 9050, UDP 2906 and the controller test ports available.
+
 ## Changelog
 
 <!--
@@ -68,6 +74,7 @@ After a disconnect or a three-second command timeout the adapter discards pendin
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (tglynx) Add integration tests for Mobile Gate feedback, upgrades and Smart Home Server sessions.
 * (tglynx) Show active push channels, successful reconnections and the last valid Mobile Gate report.
 * (tglynx) Find Mobile Gates on demand and expose firmware, hardware and protocol information.
 * (tglynx) Add optional push-button channels and recover from missing Mobile Gate feedback.
