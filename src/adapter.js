@@ -52,9 +52,14 @@ const HTTPRequest = (function () {
     };
 })();
 
+/**
+ * Create the eNet instance for standalone and compact mode.
+ *
+ * @param {Partial<import('@iobroker/adapter-core').AdapterOptions>} [options] Controller options.
+ */
 function startAdapter(options) {
     options = options || {};
-    Object.assign(options, {
+    const adapterOptions = Object.assign(options, {
         name: 'enet',
         stateChange: function (id, state) {
             eNetType = adapter.config.devicetype;
@@ -137,7 +142,7 @@ function startAdapter(options) {
             main();
         },
     });
-    adapter = new utils.Adapter(options);
+    adapter = new utils.Adapter(adapterOptions);
     return adapter;
 }
 
@@ -2371,11 +2376,4 @@ function setGatewayChannel(ip, id, channel, state) {
     });
 }
 
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-expect-error
-if (module && module.parent) {
-    module.exports = startAdapter;
-} else {
-    // or start the instance directly
-    startAdapter();
-}
+module.exports = startAdapter;

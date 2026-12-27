@@ -12,7 +12,7 @@ const proxyquire = require('proxyquire').noCallThru();
  * @param {string} devicetype Gateway or Server mode.
  * @param {object} [config] Overrides for the offline configuration.
  * @param {{ITEMS: object[], LISTS: object[]} | null} [project] Project returned by the gateway.
- * @param {{ states?: Record<string, any>, objects?: Record<string, any> }} [existing] Previously stored objects and state values.
+ * @param {{ states?: Record<string, {val: string | number | boolean, ack: boolean}>, objects?: Record<string, {common: {name: string}}> }} [existing] Previously stored objects and state values.
  */
 function fixture(devicetype, config = {}, project = null, existing = {}) {
     const requests = [];
@@ -109,9 +109,9 @@ function fixture(devicetype, config = {}, project = null, existing = {}) {
             }
         }
     }
-    const start = proxyquire('../../main', {
+    const start = proxyquire('../../build/adapter', {
         '@iobroker/adapter-core': { Adapter },
-        [path.resolve(__dirname, '../../lib/enet')]: { gateway: () => gateway },
+        [path.resolve(__dirname, '../../build/lib/enet')]: { gateway: () => gateway },
         http: transport('http'),
         https: transport('https'),
     });
@@ -177,7 +177,9 @@ describe('Adapter lifecycle and connection modes', () => {
         assert.deepEqual(states.get('info.connection'), { val: true, ack: true });
         assert.deepEqual(states.get('channel16.NAME'), { val: 'Desk', ack: true });
         assert.deepEqual(states.get('channel17.NAME'), { val: 'Hall', ack: true });
-        assert.deepEqual(JSON.parse(states.get('eNet.subscribeable_channels').val), [16, 17]);
+        const channels = states.get('eNet.subscribeable_channels')?.val;
+        assert.ok(typeof channels === 'string');
+        assert.deepEqual(JSON.parse(channels), [16, 17]);
         assert.deepEqual(commands, ['project']);
         options.unload(() => {});
         assert.deepEqual(states.get('info.connection'), { val: false, ack: true });
@@ -189,7 +191,7 @@ describe('Adapter lifecycle and connection modes', () => {
             objects: { 'channel16.LEVEL': { type: 'state', common: { name: 'My desk light' } } },
         };
         const { states, objects } = fixture('Gateway', { ip: 'gateway.invalid' }, sampleProject(), existing);
-        assert.equal(objects.get('channel16.LEVEL').common.name, 'My desk light');
+        assert.equal(objects.get('channel16.LEVEL')?.common.name, 'My desk light');
         assert.deepEqual(states.get('channel16.LEVEL'), { val: 63, ack: true });
         assert.deepEqual(states.get('channel17.STATE'), { val: true, ack: true });
     });

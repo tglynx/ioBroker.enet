@@ -1,7 +1,11 @@
 {
     "extends": "../tsconfig.json",
     "compilerOptions": {
-        "noImplicitAny": false
+        "checkJs": true,
+        "noImplicitAny": false,
+        "useUnknownInCatchVariables": false,
+        "types": ["node", "mocha"]
     },
-    "include": ["./**/*.js"]
+    "include": ["../src/**/*.js", "../src/**/*.d.ts", "../admin/**/*.js", "./**/*.js", "./**/*.d.ts"],
+    "exclude": ["../node_modules", "../build"]
 }

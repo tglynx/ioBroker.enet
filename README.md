@@ -13,6 +13,19 @@ Jung/Gira eNet Smarthome Adapter for [ioBroker smart home system](https://www.io
 
 Control Jung/Gira eNet smarthome devices using the Jung/Gira eNet Mobile Gate Wireless IP gateway (https://www.gira.com/en_GB/gebaeudetechnik/systeme/enet/enet-produkte/bediengeraete/enet-mobile-gate.html) or the Jung/Gira eNet Smart Home Server.
 
+## Development
+
+Use Node.js 22.19 or newer and install the locked dependencies with `npm ci`.
+Run `npm run build` for a clean build or `npm run watch` during development.
+The TypeScript entry point in `src/main.ts` loads the existing adapter factory.
+During the migration, the compiler also emits the JavaScript modules in `src/`.
+The generated `build/main.js` starts the adapter directly or exports the factory for compact mode.
+Only edit source files. The build directory is regenerated and excluded from Git.
+
+Run `npm run check` and `npm run lint` for static checks. Use `npm test` for unit and package tests
+and `npm run test:integration` for the separate ioBroker test controller.
+The unit tests, integration tests and `npm pack` automatically build the adapter first.
+
 ## Changelog
 
 <!--
@@ -20,6 +33,7 @@ Control Jung/Gira eNet smarthome devices using the Jung/Gira eNet Mobile Gate Wi
   ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+* (tglynx) Add a TypeScript entry point and build the adapter from src for standalone and compact mode.
 * (tglynx) Avoid duplicate gateway polling, preserve valid readings and handle server logout safely.
 * (tglynx) Update test tooling and add offline tests for Mobile Gate and Smart Home Server on Node.js 22, 24 and 26.
 

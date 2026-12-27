@@ -24,7 +24,7 @@ class Socket extends EventEmitter {
     }
 }
 
-const gateway = proxyquire('../../lib/gateway', { net: { Socket } });
+const gateway = proxyquire('../../build/lib/gateway', { net: { Socket } });
 
 describe('Mobile Gate protocol (simulated TCP)', () => {
     let gw;
